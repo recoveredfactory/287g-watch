@@ -1,8 +1,22 @@
 import { error, redirect } from "@sveltejs/kit";
 import { AGENCY_SLUG_REDIRECTS } from "$lib/agencyRedirects";
+import type { DataSpan, DetainerStats, DetainerStatsFile } from "$lib/ddpStats";
+import { electionDayHasPassed, type AgencyElections, type CountyVotesFile, type SheriffElectionsFile } from "$lib/elections";
+import { SHOW_ELECTIONS, SHOW_SUCCESS_STORIES } from "$lib/features";
 import { resolveMoaUrl } from "$lib/moaDocuments";
 import { readStaticData } from "$lib/server/staticData";
 import type { Agency } from "../../+page.server";
+
+export type SuccessStory = {
+  id: string;
+  agency_slug: string;
+  date_encountered: string | null;
+  model_type: string | null;
+  raw_text: string;
+  source_pdf: string;
+  source_period: string;
+  page_number: number | null;
+};
 
 export type MuckrockRequest = {
   foia_id: number;
@@ -35,6 +49,11 @@ export type AgencyPageData = {
     multirequest: MuckrockSnapshot["multirequest"];
     reporter_guide: MuckrockSnapshot["reporter_guide"];
   };
+  // Only while SHOW_ELECTIONS is on, and only for agencies with a county result or a sheriff election.
+  elections: AgencyElections | null;
+  successStories: SuccessStory[];
+  detainerStats: DetainerStats | null;
+  detainerSpan: DataSpan;
 };
 
 export const load = async ({ params, url }): Promise<AgencyPageData> => {
@@ -45,7 +64,7 @@ export const load = async ({ params, url }): Promise<AgencyPageData> => {
   const mergedInto = AGENCY_SLUG_REDIRECTS[params.slug];
   if (mergedInto) redirect(301, url.pathname.replace(/[^/]+$/, mergedInto) + url.search);
 
-  const [agencies, terminated, pending, muckrock] = await Promise.all([
+  const [agencies, terminated, pending, muckrock, countyVotes, sheriffElections, stories, detainerFile] = await Promise.all([
     readStaticData<Agency[]>("agency_index.json"),
     // Terminated agencies live in a separate payload (kept out of the active
     // index). Resolve those slugs too, so a dot that faded off the map still
@@ -57,8 +76,13 @@ export const load = async ({ params, url }): Promise<AgencyPageData> => {
     // muckrock_requests.json is optional — older deploys without the snapshot
     // still render the page (just without the dive-deeper match).
     readStaticData<MuckrockSnapshot>("muckrock_requests.json"),
+    SHOW_ELECTIONS ? readStaticData<CountyVotesFile>("county_votes_2024.json") : null,
+    SHOW_ELECTIONS ? readStaticData<SheriffElectionsFile>("sheriff_elections_2026.json") : null,
+    SHOW_SUCCESS_STORIES ? readStaticData<SuccessStory[]>("success_stories.json") : null,
+    readStaticData<DetainerStatsFile>("detainer_stats.json"),
   ]);
   if (!agencies) throw error(503, "Data unavailable");
+  if (SHOW_ELECTIONS && (!countyVotes || !sheriffElections)) throw error(503, "Election data unavailable");
 
   const agency = agencies.find((a) => a.slug === params.slug)
     ?? terminated.find((a) => a.slug === params.slug)
@@ -91,6 +115,41 @@ export const load = async ({ params, url }): Promise<AgencyPageData> => {
   // /tree/-keyed lookup).
   const agencyResolved: Agency = { ...agency, moa_url: resolveMoaUrl(agency.moa_url, agency.primary_model) };
 
+  // Decided here, not in the page, so the server and the browser cannot disagree about "was" and "is".
+  const countyVote = (agency.county_fips && countyVotes?.counties[agency.county_fips]) || null;
+  const ownOffice = sheriffElections?.agencies[agency.slug] ?? null;
+  const county = (agency.county_fips && sheriffElections?.counties[agency.county_fips]) || null;
+  // A sheriff's office with no county FIPS still has its own status; everyone else needs the county's.
+  const raceElection = county?.election ?? ownOffice;
+  const race = raceElection
+    ? {
+        election: {
+          ...raceElection,
+          past: !!raceElection.date && electionDayHasPassed(raceElection.date),
+          runoff_past: !!raceElection.runoff && electionDayHasPassed(raceElection.runoff),
+        },
+        candidates: county?.candidates ?? null,
+        ownOffice: ownOffice !== null,
+        office: county?.office ?? null,
+      }
+    : null;
+  const elections: AgencyElections | null =
+    countyVotes && sheriffElections && (countyVote || race)
+      ? {
+          countyVote,
+          race,
+          voteSource: countyVotes.source,
+          sheriffSource: sheriffElections.source,
+          stateSource: sheriffElections.sources[agency.state] ?? null,
+          voterInfo: sheriffElections.voter_info[agency.state] ?? null,
+        }
+      : null;
+
+  // copy-static-data fails the build without this file, so a missing one should
+  // surface, not render an agency with silently no detainers.
+  if (!detainerFile) throw error(503, "ICE data unavailable");
+
+
   return {
     agency: agencyResolved,
     relatedAgencies,
@@ -110,5 +169,9 @@ export const load = async ({ params, url }): Promise<AgencyPageData> => {
         publisher: "MuckRock",
       },
     },
+    elections,
+    successStories: (stories ?? []).filter((s) => s.agency_slug === agency.slug),
+    detainerStats: detainerFile.agencies[agency.slug] ?? null,
+    detainerSpan: { first_date: detainerFile.first_date, last_date: detainerFile.last_date },
   };
 };

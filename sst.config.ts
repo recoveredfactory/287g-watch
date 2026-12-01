@@ -124,6 +124,12 @@ export default $config({
       domain: webDomain,
       server: { runtime: "nodejs22.x" },
       warm: isProdStage ? 1 : 0,
+      // S3 has no type for .geojson, so the files went up as application/octet-stream, which CloudFront will not
+      // compress: 4 MB of map outlines per first visit instead of under 1 (#401). The cache header restates SST's
+      // default for unversioned files, which an entry here would otherwise drop.
+      assets: {
+        fileOptions: [{ files: "**/*.geojson", contentType: "application/json;charset=UTF-8", cacheControl: "public,max-age=0,s-maxage=86400,stale-while-revalidate=86400" }],
+      },
       link: [mapArchive, ...(notifyEmail ? [notifyEmail] : [])],
       environment: {
         PUBLIC_STAGE: $app.stage,
@@ -140,5 +146,89 @@ export default $config({
         },
       },
     });
+
+    // MCP server (#381): its own function behind its own CloudFront distribution
+    // at mcp.<site domain>, so a spike, a slow call or a crash there never
+    // touches the site, and the two deploy and alarm separately. The function
+    // bundles no data: it fetches the site's public /data/dist files and
+    // provenance.json at cold start and re-checks every few minutes
+    // (packages/mcp/src/loader.ts). Every stage deploys it: a gate in the local
+    // .env was invisible to CI, whose next prod deploy would have deleted it (#434).
+    const siteOrigin = webDomain ? `https://${webDomain}` : "https://287g.recoveredfactory.net";
+
+    // Alarm and budget notifications go here; skipped when unset so a deploy
+    // never requires it. Use an address that clears the SES/SNS confirmation.
+    const alerts = env.ALERT_EMAIL ? new aws.sns.Topic("McpAlerts") : undefined;
+    if (alerts && env.ALERT_EMAIL) {
+      new aws.sns.TopicSubscription("McpAlertsEmail", { topic: alerts.arn, protocol: "email", endpoint: env.ALERT_EMAIL });
+    }
+
+    // The Router's CloudFront distribution forwards every viewer header but
+    // Host (Managed-AllViewerExceptHostHeader), so the three MCP headers reach
+    // the function without a custom origin request policy or quota change.
+    const mcpRouter = new sst.aws.Router("McpRouter", {
+      ...(webDomain ? { domain: `mcp.${webDomain}` } : {}),
+    });
+
+    const mcp = new sst.aws.Function("Mcp", {
+      handler: "packages/mcp/src/handler.handler",
+      runtime: "nodejs22.x",
+      memory: "1024 MB",
+      timeout: "60 seconds",
+      // Browsers are not a client; Origin is checked in the handler instead.
+      url: { cors: false, router: { instance: mcpRouter } },
+      // Cost backstop, not rate limiting of people: well above any human or
+      // LLM client's pace, so it only bites a runaway caller. VSR's cap of 2
+      // turned away real requests daily. Cold start stays short because the
+      // bundle is the SDK plus the tools; measure on staging before lowering.
+      concurrency: { reserved: 10 },
+      logging: { retention: "2 weeks" },
+      environment: {
+        MCP_SITE_ORIGIN: siteOrigin,
+        MCP_STAGE: $app.stage,
+        // One Umami event per tool call (tool name, duration, error class; never
+        // arguments), into the site's own Umami website under the mcp.* hostnames
+        // (#478). See packages/mcp/src/analytics.ts.
+        MCP_UMAMI_WEBSITE_ID: env.MCP_UMAMI_WEBSITE_ID || "5e257c41-7b94-419c-8f4a-d1ce88f7d112",
+      },
+      // Activate `Service` as a cost allocation tag once (Billing console) so
+      // the budget below can filter to this function alone.
+      tags: { Service: "mcp" },
+    });
+
+    const alarm = (name: string, metricName: string, threshold: number, description: string) =>
+      new aws.cloudwatch.MetricAlarm(name, {
+        namespace: "AWS/Lambda",
+        metricName,
+        dimensions: { FunctionName: mcp.name },
+        statistic: "Sum",
+        period: 300,
+        evaluationPeriods: 1,
+        threshold,
+        comparisonOperator: "GreaterThanThreshold",
+        treatMissingData: "notBreaching",
+        alarmDescription: description,
+        alarmActions: alerts ? [alerts.arn] : [],
+        okActions: alerts ? [alerts.arn] : [],
+        tags: { Service: "mcp" },
+      });
+    alarm("McpThrottles", "Throttles", 0, "The MCP function hit its concurrency cap: real users may be refused. Raise the cap or look for abuse.");
+    alarm("McpErrors", "Errors", 5, "More than five MCP invocation errors in five minutes (data fetch failing, or a crash).");
+    alarm("McpInvocations", "Invocations", 3000, "More than 3,000 MCP calls in five minutes, far above any newsroom's pace: look at the logs.");
+
+    // Scoped to the function's tag, not the account (VSR's covered everything).
+    if (env.ALERT_EMAIL) {
+      new aws.budgets.Budget("McpBudget", {
+        budgetType: "COST",
+        limitAmount: env.MCP_BUDGET_USD ?? "20",
+        limitUnit: "USD",
+        timeUnit: "MONTHLY",
+        costFilters: [{ name: "TagKeyValue", values: ["user:Service$mcp"] }],
+        notifications: [
+          { comparisonOperator: "GREATER_THAN", threshold: 80, thresholdType: "PERCENTAGE", notificationType: "ACTUAL", subscriberEmailAddresses: [env.ALERT_EMAIL] },
+          { comparisonOperator: "GREATER_THAN", threshold: 100, thresholdType: "PERCENTAGE", notificationType: "FORECASTED", subscriberEmailAddresses: [env.ALERT_EMAIL] },
+        ],
+      });
+    }
   },
 });

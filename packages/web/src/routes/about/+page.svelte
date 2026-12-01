@@ -2,7 +2,16 @@
   import { localizeHref } from "$lib/localizeHref";
   import { m } from "$lib/paraglide/messages.js";
   import Gloss from "$lib/components/Gloss.svelte";
+  import { SHOW_ELECTIONS } from "$lib/features";
   import { ogImage } from "$lib/ogImage";
+  import { getLocale } from "$lib/paraglide/runtime";
+  import type { ElectionsCoverage } from "$lib/elections";
+  import type { AgencyCounts } from "./+page.server";
+  export let data: { electionsCoverage: ElectionsCoverage | null; counts: AgencyCounts };
+  const localeTag = getLocale() === "es" ? "es-MX" : "en-US";
+  const num = new Intl.NumberFormat(localeTag);
+  const dayFmt = new Intl.DateTimeFormat(localeTag, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+  $: coverage = data.electionsCoverage;
   $: title = m.about_meta_title();
   $: description = m.about_meta_description();
   const siteUrl = import.meta.env.PUBLIC_SITE_URL ?? "https://287g.recoveredfactory.net";
@@ -93,6 +102,17 @@
 
     <p class="mt-3"><Gloss text={m.methodology_matching_body()} {seen} /></p>
 
+    <h3 class="mt-6 font-serif text-lg font-bold text-ink-900 sm:mt-8 sm:text-xl">{m.methodology_counting_heading()}</h3>
+
+    <p class="mt-3"><Gloss text={m.methodology_counting_body_1({ date: dayFmt.format(new Date(data.counts.asOf)), agencies: num.format(data.counts.agencies), agreements: num.format(data.counts.agreements) })} {seen} /></p>
+    <p class="mt-3"><Gloss text={m.methodology_counting_body_2({ count: num.format(data.counts.counted), agencies: num.format(data.counts.agencies) })} {seen} /></p>
+    <p class="mt-3"><Gloss text={m.methodology_counting_body_3()} {seen} /></p>
+
+    <h3 class="mt-6 font-serif text-lg font-bold text-ink-900 sm:mt-8 sm:text-xl">{m.methodology_changes_heading()}</h3>
+    <p class="mt-3"><Gloss text={m.methodology_changes_body_1()} {seen} /></p>
+    <p class="mt-3"><Gloss text={m.methodology_changes_body_2()} {seen} /></p>
+    <p class="mt-3"><Gloss text={m.methodology_changes_body_3()} {seen} /></p>
+
     <h3 class="mt-6 font-serif text-lg font-bold text-ink-900 sm:mt-8 sm:text-xl">{m.methodology_mapping_heading()}</h3>
 
     <p class="mt-3"><Gloss text={m.methodology_mapping_body()} {seen} /></p>
@@ -109,6 +129,25 @@
       <li><Gloss text={m.methodology_limitations_li_1()} {seen} /></li>
       <li><Gloss text={m.methodology_limitations_li_2()} {seen} /></li>
     </ul>
+
+    {#if SHOW_ELECTIONS}
+      <h3 id="elections" class="mt-6 scroll-mt-24 font-serif text-lg font-bold text-ink-900 sm:mt-8 sm:text-xl">{m.methodology_elections_heading()}</h3>
+
+      <p class="mt-3">{m.methodology_elections_counties()}</p>
+      <p class="mt-3">
+        {m.methodology_elections_sheriffs()}
+        <a href="https://boltsmag.org/whats-on-the-ballot/prosecutor-and-sheriff-elections-in-2026/" target="_blank" rel="noreferrer">{m.methodology_elections_bolts_link()}</a>
+      </p>
+      {#if coverage?.latest_retrieved}
+        <p class="mt-3">
+          {m.methodology_elections_coverage({
+            date: dayFmt.format(new Date(coverage.latest_retrieved)),
+            listed: num.format(coverage.counties_with_list),
+            total: num.format(coverage.counties_with_race),
+          })}
+        </p>
+      {/if}
+    {/if}
 
     <h3 id="agreements" class="mt-6 scroll-mt-24 font-serif text-lg font-bold text-ink-900 sm:mt-8 sm:text-xl">{m.methodology_moa_heading()}</h3>
 
@@ -188,7 +227,7 @@
     <p class="mt-3">{m.contact_body()}</p>
     <ul class="mt-3">
       <li>Tory Lysik — <a href="mailto:lysiktory@gmail.com">lysiktory@gmail.com</a> · <a href="https://tlysik.com" target="_blank" rel="noreferrer">tlysik.com</a></li>
-      <li>David Eads — <a href="mailto:davideads@grupovisual.org">davideads@grupovisual.org</a> · <a href="https://davideads.com" target="_blank" rel="noreferrer">davideads.com</a></li>
+      <li>David Eads — <a href="mailto:davideads@recoveredfactory.net">davideads@recoveredfactory.net</a> · <a href="https://davideads.com" target="_blank" rel="noreferrer">davideads.com</a></li>
       <li>Recovered Factory — <a href="https://recoveredfactory.net/en" target="_blank" rel="noreferrer">recoveredfactory.net</a></li>
     </ul>
   </div>

@@ -13,6 +13,7 @@
     "bake:og": "node scripts/bake-og.mjs",
     "bake:map-video": "node scripts/bake-map-video.mjs",
     "bake:map-trend-video": "node scripts/bake-map-trend-video.mjs",
+    "bake:new-agencies-video": "node scripts/bake-new-agencies-video.mjs",
     "bake:surge": "node scripts/bake-surge-graphic.mjs"
   },
   "devDependencies": {
@@ -43,6 +44,7 @@
     "d3-scale": "^4.0.2",
     "maplibre-gl": "^5.15.0",
     "pmtiles": "^4.3.2",
+    "shared": "workspace:*",
     "svelte-virtuallists": "^1.4.2",
     "tailwindcss": "^4.1.18",
     "topojson-client": "^3.1.0",

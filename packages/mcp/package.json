@@ -1,0 +1,26 @@
+{
+  "name": "mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "287(g) Watch MCP server: read-only tools over the roster, answering with sources. Runs on its own Lambda; fetches the site's public data files.",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test 'src/**/*.test.ts'",
+    "check": "tsc --noEmit -p .",
+    "serve": "node --experimental-strip-types src/serve.ts",
+    "try": "node scripts/mcp-try.mjs",
+    "measure": "node scripts/mcp-measure.mjs",
+    "contract": "node scripts/mcp-check.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.0.0"
+  }
+}

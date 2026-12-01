@@ -7,6 +7,7 @@
   import { STATE_NAMES } from "$lib/states";
   import { ogImage } from "$lib/ogImage";
   import Gloss from "$lib/components/Gloss.svelte";
+  import ModelLink from "$lib/components/ModelLink.svelte";
 
   export let data: TimelineData;
 
@@ -15,11 +16,6 @@
   const signedIntFmt = new Intl.NumberFormat(localeTag, { signDisplay: "always" });
   const dateFmt = new Intl.DateTimeFormat(localeTag, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
   const monthFmt = new Intl.DateTimeFormat(localeTag, { year: "numeric", month: "long", timeZone: "UTC" });
-  const monthOnlyFmt = new Intl.DateTimeFormat(localeTag, { month: "long", timeZone: "UTC" });
-  // The prior row can be several months back, so the delta names it; the year
-  // is added only when it differs from the row's own.
-  const sinceLabel = (ym: string, prevYm: string) =>
-    (ym.slice(0, 4) === prevYm.slice(0, 4) ? monthOnlyFmt : monthFmt).format(new Date(`${prevYm}-01T00:00:00Z`));
   const monthLabel = (ym: string) => monthFmt.format(new Date(`${ym}-01T00:00:00Z`));
   // Short form ("Sep '26") for the row label, which needs to stay on one
   // line for the bar row to stay vertically aligned — the long form (used
@@ -76,7 +72,7 @@
           <span class="font-mono text-xs font-semibold tabular-nums sm:text-sm" style="color: {mo.delta === 0 ? 'var(--color-ink-500)' : 'var(--color-ink-900)'};">
             {mo.delta === 0 || !prev
               ? m.timeline_delta_flat_short()
-              : m.timeline_delta_since({ delta: signedIntFmt.format(mo.delta), month: sinceLabel(mo.ym, prev.ym) })}
+              : signedIntFmt.format(mo.delta)}
           </span>
         </div>
 
@@ -91,8 +87,8 @@
               {@const count = modelCounts(mo)[model]}
               {#if count}
                 <span class="flex items-center gap-1 font-mono text-[11px] tabular-nums text-ink-700">
-                  <span class="inline-block h-2 w-2 rounded-full" style="background: {MODEL_COLORS[model]};" aria-hidden="true"></span>
-                  {MODEL_SHORT[model]} {intFmt.format(count)}
+                  <span class="inline-block h-2 w-2 rounded-[1px]" style="background: {MODEL_COLORS[model]};" aria-hidden="true"></span>
+                  <ModelLink {model}>{MODEL_SHORT[model]}</ModelLink> {intFmt.format(count)}
                 </span>
               {/if}
             {/each}

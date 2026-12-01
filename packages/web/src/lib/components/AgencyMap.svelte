@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { panLimit, ZOOM_OUT_ALLOWANCE } from "$lib/map/limits";
   import { onMount, onDestroy } from "svelte";
   import { goto } from "$app/navigation";
   import { browser } from "$app/environment";
@@ -7,6 +8,7 @@
   import { toInsetCoords } from "$lib/insetTransforms";
   import { STATE_NAMES } from "$lib/states";
   import { ensurePmtilesProtocol, pmtilesBaseSource, PMTILES_GLYPHS } from "$lib/map/pmtiles";
+  import { roadLayers } from "$lib/map/roads";
   import { loadMapPoints } from "$lib/mapPoints";
 
   // Inset territories sit at shifted coords; loading PMTiles over them
@@ -26,10 +28,9 @@
     stateHighlightBorder: "#393F46",
     stateHighlightBorderWidth: 1.8,
     county: "#DADEE2",
-    roadCasing: "#FDFDFD",
-    roadFill: "#7D8A99",
-    roadMedium: "#7D8A99",
-    haloFill: "#FDFDFD",
+    // The current agency: an ink ring and outline, in the color the current state's border uses,
+    // since anything light vanishes into the light state fill under it.
+    agencyInk: "#393F46",
     dotStroke: "rgba(253,253,253,0.55)",
     dotStrokeWidth: 0.35,
     text: "#393F46",
@@ -41,8 +42,11 @@
   export let state: string;
   export let primaryModel: string | null | undefined = undefined;
   export let currentSlug: string;
+  export let name: string;
 
   const MODEL_FALLBACK = "#94a3b8";
+  // Opening zoom around the agency: its county and the counties around it.
+  const AGENCY_ZOOM = 8;
   const isMobile = browser && window.matchMedia("(max-width: 640px)").matches;
 
   // us-atlas uses different names for these two territories
@@ -78,6 +82,8 @@
       center: dotCoords ?? [-98, 39],
       zoom: 5,
       minZoom: 3,
+      // Resizes go through the observer below, which lifts the pan limit first.
+      trackResize: false,
       attributionControl: { compact: true },
     });
     map.addControl(new ml.NavigationControl({ showCompass: false }), "top-right");
@@ -146,48 +152,10 @@
 
       // PMTiles roads — only safe over the lower-48 + DC. The inset
       // territories use shifted coordinates that don't align with the
-      // PMTiles' real-world mercator tiles.
+      // PMTiles' real-world mercator tiles. Same zoom rule as the homepage map.
       if (showPmtilesRoads) {
         map.addSource("base", pmtilesBaseSource());
-        map.addLayer({
-          id: "road-casing",
-          type: "line",
-          source: "base",
-          "source-layer": "roads",
-          filter: ["in", ["get", "kind"], ["literal", ["highway", "major_road"]]],
-          layout: { "line-cap": "round", "line-join": "round" },
-          paint: {
-            "line-color": p.roadCasing,
-            "line-width": ["interpolate", ["linear"], ["zoom"], 4, 1.5, 8, 3],
-            "line-opacity": 0.75,
-          },
-        });
-        map.addLayer({
-          id: "road-fill",
-          type: "line",
-          source: "base",
-          "source-layer": "roads",
-          filter: ["in", ["get", "kind"], ["literal", ["highway", "major_road"]]],
-          layout: { "line-cap": "round", "line-join": "round" },
-          paint: {
-            "line-color": p.roadFill,
-            "line-width": ["interpolate", ["linear"], ["zoom"], 4, 0.6, 8, 1.8],
-            "line-opacity": 0.95,
-          },
-        });
-        map.addLayer({
-          id: "road-medium",
-          type: "line",
-          source: "base",
-          "source-layer": "roads",
-          minzoom: 6,
-          filter: ["==", ["get", "kind"], "medium_road"],
-          paint: {
-            "line-color": p.roadMedium,
-            "line-width": ["interpolate", ["linear"], ["zoom"], 6, 0.3, 9, 1],
-            "line-opacity": 0.8,
-          },
-        });
+        for (const layer of roadLayers()) map.addLayer(layer);
       }
 
       // Context dots — every participating agency in the country, not
@@ -242,43 +210,6 @@
               10, ["interpolate", ["linear"], sqrtOfficers, 0, 3.5 * SCALE, 18, 12 * SCALE],
             ],
             "circle-opacity": 0.55,
-          },
-        });
-      }
-
-      if (dotCoords) {
-        const color = MODEL_COLORS[primaryModel ?? ""] ?? MODEL_FALLBACK;
-        map.addSource("agency", {
-          type: "geojson",
-          data: {
-            type: "Feature",
-            geometry: { type: "Point", coordinates: dotCoords },
-            properties: {},
-          },
-        });
-        // Outer ring (light halo) so the current dot pops against the
-        // context dots regardless of model color. White in cream, light
-        // slate in dark — picked from the palette.
-        map.addLayer({
-          id: "agency-halo",
-          type: "circle",
-          source: "agency",
-          paint: {
-            "circle-color": p.haloFill,
-            "circle-radius": 13,
-            "circle-opacity": 0.85,
-          },
-        });
-        map.addLayer({
-          id: "agency-dot",
-          type: "circle",
-          source: "agency",
-          paint: {
-            "circle-color": color,
-            "circle-radius": 9,
-            "circle-stroke-width": 2.5,
-            "circle-stroke-color": p.haloFill,
-            "circle-opacity": 0.95,
           },
         });
       }
@@ -363,9 +294,9 @@
         if (feats.length === 0) dismissPopup();
       });
 
-      // Place labels — added LAST so they sit on top of dots. Looser
-      // filters than the homepage map because the state-fit zoom (~5-7)
-      // needs mid-sized cities to show without further zooming.
+      // Place labels, over the context dots. Looser filters than the homepage map, so towns
+      // show at the opening zoom; they give way to each other and to the current agency's
+      // label and dot, which are placed first.
       if (showPmtilesRoads) {
         map.addLayer({
           id: "places-major",
@@ -378,10 +309,9 @@
             "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]],
             "text-font": ["Noto Sans Regular"],
             "text-size": ["interpolate", ["linear"], ["zoom"], 4, 10, 8, 13],
-            "text-anchor": "top",
-            "text-offset": [0, 0.4],
-            "text-allow-overlap": true,
-            "text-ignore-placement": true,
+            // Below the town by default, moving around it to make room.
+            "text-variable-anchor": ["top", "bottom", "left", "right"],
+            "text-radial-offset": 0.4,
           },
           paint: {
             "text-color": p.text,
@@ -391,9 +321,77 @@
         });
       }
 
-      // Fit to the state's bounding box. Tight padding so the state fills
-      // the canvas — readers can pan/zoom out to see neighbors thanks to
-      // the new interactive controls.
+      // The current agency, added after the place labels so no city name sits on it, and
+      // labeled with its name so a reader never has to hunt for it among the context dots.
+      if (dotCoords) {
+        const color = MODEL_COLORS[primaryModel ?? ""] ?? MODEL_FALLBACK;
+        map.addSource("agency", {
+          type: "geojson",
+          data: {
+            type: "Feature",
+            geometry: { type: "Point", coordinates: dotCoords },
+            properties: { name },
+          },
+        });
+        map.addLayer({
+          id: "agency-halo",
+          type: "circle",
+          source: "agency",
+          paint: {
+            "circle-radius": 15,
+            "circle-color": "rgba(0,0,0,0)",
+            "circle-stroke-width": 2,
+            "circle-stroke-color": p.agencyInk,
+            "circle-stroke-opacity": 0.5,
+          },
+        });
+        map.addLayer({
+          id: "agency-dot",
+          type: "circle",
+          source: "agency",
+          paint: {
+            "circle-color": color,
+            "circle-radius": 9,
+            "circle-stroke-width": 2,
+            "circle-stroke-color": p.agencyInk,
+            "circle-opacity": 0.95,
+          },
+        });
+        // A clear patch the size of the ring, so place labels keep off the dot.
+        map.addImage("agency-clearance", { width: 34, height: 34, data: new Uint8Array(34 * 34 * 4) });
+        map.addLayer({
+          id: "agency-clearance",
+          type: "symbol",
+          source: "agency",
+          layout: { "icon-image": "agency-clearance", "icon-allow-overlap": true },
+        });
+        // Agency names stay in English everywhere (source material).
+        map.addLayer({
+          id: "agency-label",
+          type: "symbol",
+          source: "agency",
+          layout: {
+            "text-field": ["get", "name"],
+            "text-font": ["Noto Sans Medium"],
+            "text-size": isMobile ? 12 : 13,
+            "text-anchor": "left",
+            "text-offset": [1.55, 0],
+            "text-justify": "left",
+            "text-max-width": 11,
+            "text-allow-overlap": true,
+          },
+          paint: {
+            "text-color": p.agencyInk,
+            "text-halo-color": p.textHalo,
+            "text-halo-width": 2,
+          },
+        });
+      }
+
+      // The opening view is the agency's county and its neighbors; a whole state in white
+      // reads like a state page. Agencies off the map (statewide ones) and the inset
+      // territories open on the whole state. Either way the floor and the pan limit come
+      // from the state, so a reader can still zoom out to all of it and a bit around it.
       const stateFeature = statesGj.features.find(
         (f: any) => f.properties.name === stateGjName
       );
@@ -407,12 +405,37 @@
         } else if (geom.type === "MultiPolygon") {
           geom.coordinates.forEach((poly: any) => poly.forEach(addRing));
         }
-        map.fitBounds(bounds, { padding: 8, animate: false });
+        stateBox = [[bounds.getWest(), bounds.getSouth()], [bounds.getEast(), bounds.getNorth()]];
+        const stateZoom = map.cameraForBounds(bounds, { padding: 8 })?.zoom ?? 5;
+        map.setMinZoom(Math.max(3, stateZoom - ZOOM_OUT_ALLOWANCE));
+        if (dotCoords && !INSET_STATES.has(state)) {
+          map.jumpTo({ center: dotCoords, zoom: Math.max(AGENCY_ZOOM, stateZoom) });
+        } else {
+          map.fitBounds(bounds, { padding: 8, animate: false });
+        }
+        limitPan();
       }
     });
   });
 
+  let stateBox: [[number, number], [number, number]] | null = null;
+  const limitPan = () => {
+    if (!map || !stateBox) return;
+    const canvas = map.getCanvas();
+    map.setMaxBounds(panLimit(stateBox, map.getMinZoom(), canvas.clientWidth, canvas.clientHeight));
+  };
+  // A pan limit narrower than the resized map would make MapLibre zoom in to fit it, so lift it
+  // for the resize and set it again for the new size.
+  const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+    if (!map) return;
+    map.setMaxBounds(null);
+    map.resize();
+    limitPan();
+  });
+  onMount(() => { if (container) ro?.observe(container); });
+
   onDestroy(() => {
+    ro?.disconnect();
     if (map) { map.remove(); map = null; }
   });
 </script>

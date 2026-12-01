@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { SITE_LICENSE } from './sources'
 
 export interface DownloadAgency {
   slug: string
@@ -20,10 +21,11 @@ export interface DownloadAgency {
   lee: { officer_ct: number | null } | null
 }
 
-const LICENSE = 'CC BY 4.0'
-const LICENSE_URL = 'https://creativecommons.org/licenses/by/4.0/'
-const SOURCE = '287(g) Watch (https://287g.recoveredfactory.net)'
-const CONTACT = '287g@grupovisual.org'
+const LICENSE = SITE_LICENSE.short
+const LICENSE_URL = SITE_LICENSE.url
+// The URL keeps its scheme so spreadsheet apps make it a link.
+const SOURCE = `${SITE_LICENSE.credit} (${SITE_LICENSE.attribution_url})`
+const CONTACT = SITE_LICENSE.contact
 
 type Row = { agency: DownloadAgency; status: 'active' | 'terminated'; snapshotDate: string }
 
@@ -33,12 +35,12 @@ const COLUMNS: { name: string; description: string; value: (r: Row) => string | 
   { name: 'state', description: 'Two-letter state or territory code.', value: (r) => r.agency.state },
   { name: 'county', description: "County named in ICE's roster; empty for some statewide agencies.", value: (r) => r.agency.county },
   { name: 'agency_type', description: 'County, Municipality or State Agency.', value: (r) => r.agency.agency_type },
-  { name: 'primary_model', description: "The agency's main 287(g) model: Jail Enforcement Model, Task Force Model or Warrant Service Officer.", value: (r) => r.agency.primary_model },
-  { name: 'models', description: 'Every model the agency holds, separated by semicolons. An agency can hold up to three.', value: (r) => r.agency.models.join('; ') },
+  { name: 'primary_model', description: "The agency's main 287(g) model: Jail Enforcement Model, Task Force Model or Warrant Service Officer. Empty when ICE's roster gives no recognizable model.", value: (r) => r.agency.primary_model },
+  { name: 'models', description: "Every model the agency holds, separated by semicolons. An agency can hold up to three. Empty when ICE's roster gives no recognizable model.", value: (r) => r.agency.models.join('; ') },
   { name: 'status', description: 'active if the agency is on the current roster; terminated if it has left the program.', value: (r) => r.status },
   { name: 'signed_date', description: 'Date the agreement was signed (YYYY-MM-DD).', value: (r) => r.agency.signed_date },
   { name: 'first_seen_date', description: "Date the agency first appeared in ICE's public data (YYYY-MM-DD). It can lag the signing date.", value: (r) => r.agency.first_seen_date },
-  { name: 'terminated_date', description: 'Date the agency left the program; empty for active agencies.', value: (r) => r.agency.terminated_date },
+  { name: 'terminated_date', description: 'Date of the first roster snapshot without the agency; empty for active agencies.', value: (r) => r.agency.terminated_date },
   { name: 'population', description: 'Population the agency serves, from FBI Law Enforcement Employee data; empty where unavailable.', value: (r) => r.agency.population },
   { name: 'officer_count', description: 'Sworn officers, from FBI Law Enforcement Employee data; empty where unavailable.', value: (r) => r.agency.lee?.officer_ct ?? null },
   { name: 'ori', description: "FBI Originating Agency Identifier. Some agencies share one, and some have none.", value: (r) => r.agency.ori },

@@ -46,6 +46,7 @@ import { readFileSync, readdirSync, writeFileSync, mkdirSync, existsSync } from 
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { STATE_NAMES } from './states.js'
+import { SITE_LICENSE } from './lib/sources'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(__dirname, '../..')
@@ -59,6 +60,15 @@ const RAW_DIR = resolve(__dirname, 'data/news_brief_raw') // cached program resp
 const FORCE = process.argv.includes('--force') || process.env.FORCE === '1'
 const BRIEF_TIMEOUT_MS = Number(process.env.BRIEF_TIMEOUT_MS) || 300_000
 const PQL_CONCURRENCY = Number(process.env.PQL_CONCURRENCY) || 6
+// Which entrypoint of the program composes the brief. `default.run.json` is the
+// original composer; `brief.run.json` is the cheaper one (five model calls, a
+// check that flags instead of blocking, a cache keyed on the state's 287(g)
+// articles). Both return the same artifacts.
+const BRIEF_ENTRYPOINT = process.env.BRIEF_ENTRYPOINT || 'default.run.json'
+// Ask the program to recompose even where its own cache would serve. The newer
+// composer recomposes a state only when its roster counts or its 287(g) coverage
+// moved, so this is for a deliberate full rewrite (dispatch with build_news).
+const BRIEF_FORCE = process.env.BRIEF_FORCE === 'true'
 
 // Which states attempt the brief. Default `all`; during DDN population set e.g.
 // BRIEF_STATES=AK,AL,…,ND to route only covered states at the program and let the
@@ -94,6 +104,8 @@ type ProgramResult = {
   status: string
   error: unknown
   execution_time_ms?: number
+  // The program's own stdout. On a failure it is the only place the real exception appears.
+  logs?: string
 }
 
 // The program reads exactly ONE multipart input — a table artifact named `trigger`
@@ -117,9 +129,12 @@ function multipart(parts: Array<{ name: string; value: string }>): string {
   )
 }
 
+// Under --force a raw file from an earlier run is ignored, but one this run already fetched (the prefetch) is read back.
+const fetchedThisRun = new Set<string>()
+
 async function runBrief(abbr: string): Promise<ProgramResult> {
   const cachePath = resolve(RAW_DIR, `${abbr}.json`)
-  if (!FORCE && existsSync(cachePath)) {
+  if ((!FORCE || fetchedThisRun.has(abbr)) && existsSync(cachePath)) {
     return JSON.parse(readFileSync(cachePath, 'utf8')) as ProgramResult
   }
   const body = multipart([
@@ -127,10 +142,10 @@ async function runBrief(abbr: string): Promise<ProgramResult> {
       name: 'manifest',
       value: JSON.stringify({
         inputs: [{ name: 'trigger', title: 'trigger', artifact_type: 'table' }],
-        entrypoint: 'default.run.json',
+        entrypoint: BRIEF_ENTRYPOINT,
       }),
     },
-    { name: 'trigger', value: JSON.stringify([{ states: abbr }]) },
+    { name: 'trigger', value: JSON.stringify([BRIEF_FORCE ? { states: abbr, force: true } : { states: abbr }]) },
   ])
   const res = await fetch(PQL_URL, {
     method: 'POST',
@@ -150,6 +165,7 @@ async function runBrief(abbr: string): Promise<ProgramResult> {
   if (result.status === 'completed') {
     mkdirSync(RAW_DIR, { recursive: true })
     writeFileSync(cachePath, JSON.stringify(result))
+    fetchedThisRun.add(abbr)
   }
   return result
 }
@@ -398,11 +414,11 @@ function mdToHtml(md: string, links: Record<string, string>): string {
 // machine-readable terms. Scope: the summary prose only — the linked third-party
 // source articles under internal.relevant_articles belong to their publishers.
 const SUMMARY_LICENSE = {
-  id: 'CC-BY-4.0',
-  name: 'Creative Commons Attribution 4.0 International',
-  url: 'https://creativecommons.org/licenses/by/4.0/',
-  attribution: '287(g) Watch (a project of Recovered Factory)',
-  attribution_url: 'https://287g.recoveredfactory.net',
+  id: SITE_LICENSE.id,
+  name: SITE_LICENSE.name,
+  url: SITE_LICENSE.url,
+  attribution: SITE_LICENSE.attribution,
+  attribution_url: SITE_LICENSE.attribution_url,
   covers: 'statewide summary prose (en/es); excludes cited third-party articles',
 }
 
@@ -425,7 +441,15 @@ async function buildStateBrief(abbr: string, name: string): Promise<BriefOutcome
     return { kind: 'error', error: (e as Error).message }
   }
   if (result.status !== 'completed') {
+    // "Error executing Python script" says nothing; the tail of the program's log has the exception.
+    if (result.logs) console.warn(`\n── ${abbr}: last lines of the program log ──\n${result.logs.slice(-2000)}\n──`)
     return { kind: 'error', error: `program status=${result.status} error=${JSON.stringify(result.error)}` }
+  }
+  // The newer composer catches its own failures and reports the stage and exception as an artifact.
+  const detail = firstRow(result, 'error_detail') ?? (artifact(result, 'error_detail')?.data as Record<string, unknown> | undefined)
+  if (detail && typeof detail === 'object' && (detail.stage || detail.exception || detail.message)) {
+    if (detail.traceback) console.warn(`\n── ${abbr}: traceback ──\n${String(detail.traceback).slice(-2000)}\n──`)
+    return { kind: 'error', error: `composer failed at ${String(detail.stage ?? 'unknown stage')}: ${String(detail.exception ?? '')} ${String(detail.message ?? '')}`.trim() }
   }
 
   const runMeta = firstRow(result, 'run_meta') ?? {}
@@ -480,6 +504,9 @@ async function buildStateBrief(abbr: string, name: string): Promise<BriefOutcome
         relevant_articles: mapCandidateArticles(artifact(result, 'candidate_articles')?.data),
         run_meta: runMeta,
         editorial_spine: artifact(result, 'editorial_spine')?.data ?? null,
+        // The composer's ranking of the articles the prose relies on (local originals first) and each sentence's sources (#448).
+        cited_sources: artifact(result, 'cited_sources')?.data ?? null,
+        sentence_citations: artifact(result, 'sentence_citations')?.data ?? null,
         source: 'news_bilingual_brief',
       },
     }
@@ -509,7 +536,7 @@ function statesToBuild(): Array<{ abbr: string; name: string }> {
 // CI's raw cache is gitignored → always cold. A cache HIT returns in ~6–9s, but
 // the serial build loop below would still be slow across 50+ states, so warm the
 // raw-response cache with a bounded pool first; the serial pass then reads it back
-// instantly. Only brief-eligible states are warmed. Skipped under --force.
+// instantly. Only brief-eligible states are warmed. Under --force it fetches fresh, in parallel too.
 async function prefetchBriefs(list: Array<{ abbr: string; name: string }>) {
   const eligible = list.filter((s) => briefEligible(s.abbr))
   let next = 0
@@ -550,7 +577,7 @@ function indexFromDisk(): IndexRow[] {
 
 const states = statesToBuild()
 console.log(`Building news summaries for ${states.length} states (brief=${BRIEF_ALL ? 'all' : [...BRIEF_SET].join(',')})\n`)
-if (!FORCE) await prefetchBriefs(states)
+await prefetchBriefs(states)
 
 // One state's outcome never aborts the run. Only `error` is a real failure; `skip`
 // and `mismatch` carry forward the previous file. See the redline below for when a

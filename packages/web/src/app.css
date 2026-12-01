@@ -91,7 +91,11 @@
      model-themed content (/model/[slug], /agency/[slug]) which already uses
      that page's own model color (rose/blue/green, from lib/colors.ts) for
      its accents — that's the *only* place a hue other than ink appears as a
-     highlight. No invented "brand accent" color exists in this system. */
+     highlight. No invented "brand accent" color exists in this system.
+     One more, on purpose: gold marks an elected candidate (AgencyElections),
+     the same on every page. Hue 39°, about the complement of the ink's 210°;
+     ink-900 text on it is 8.7:1. */
+  --color-elected: #E8B04A;
 }
 
 @layer base {
@@ -105,6 +109,10 @@
     --color-model-jail: #C87899;
     --color-model-taskforce: #59A7E6;
     --color-model-wso: #70A263;
+    /* Dark shades for text on a model tint; MODEL_DARK_COLORS in $lib/colors.ts mirrors them for inline styles. */
+    --color-model-jail-dark: #6B1F33;
+    --color-model-taskforce-dark: #1A4A7A;
+    --color-model-wso-dark: #2F4A22;
     /* News reading text is set in a classic transitional serif (system-safe, no
        font load) — pairs with the Bitter slab headings for an editorial feel. */
     --font-news-serif: Georgia, "Times New Roman", serif;
@@ -340,26 +348,26 @@
     text-decoration-color: color-mix(in srgb, var(--color-ink-900) 55%, transparent);
   }
 
+  /* nowrap keeps the box hugging its words in a narrow table column. */
   .model-badge {
-    @apply inline-block rounded px-2 py-0.5 text-xs font-semibold tracking-wide;
+    @apply inline-block whitespace-nowrap rounded border px-2 py-0.5 text-xs font-semibold tracking-wide;
   }
 
-  /* Warm near-black, not white — white text on these three backgrounds
-     fails WCAG AA. This clears AA on all three of the current MODEL_COLORS:
-     6.04:1 (jail), 7.41:1 (taskforce), 6.44:1 (wso). Mirrors
-     MODEL_TEXT_COLORS in $lib/colors.ts — keep the two in sync. */
   .model-badge--jail {
-    background: var(--color-model-jail);
-    color: #120e09;
+    background: color-mix(in srgb, var(--color-model-jail) 13%, transparent);
+    border-color: color-mix(in srgb, var(--color-model-jail) 53%, transparent);
+    color: var(--color-model-jail-dark);
   }
 
   .model-badge--taskforce {
-    background: var(--color-model-taskforce);
-    color: #120e09;
+    background: color-mix(in srgb, var(--color-model-taskforce) 13%, transparent);
+    border-color: color-mix(in srgb, var(--color-model-taskforce) 53%, transparent);
+    color: var(--color-model-taskforce-dark);
   }
 
   .model-badge--wso {
-    background: var(--color-model-wso);
-    color: #120e09;
+    background: color-mix(in srgb, var(--color-model-wso) 13%, transparent);
+    border-color: color-mix(in srgb, var(--color-model-wso) 53%, transparent);
+    color: var(--color-model-wso-dark);
   }
 }

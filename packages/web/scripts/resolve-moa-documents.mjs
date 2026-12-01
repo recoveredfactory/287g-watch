@@ -6,7 +6,7 @@
 // the GitHub API (gh CLI's auth, so 5000/hr not the unauthenticated 60/hr)
 // to the real file(s) inside, tagged by model (JEM/TFM/WSO) parsed from the
 // filename where possible. Output is committed (packages/web/src/lib/data/
-// moa-documents.json), not regenerated per deploy — agency_index.json's
+// packages/shared/src/data/moa-documents.json), not regenerated per deploy — agency_index.json's
 // moa_url set changes slowly, and re-running this is one command when it
 // does. Agencies not yet in the lookup (new since the last run) just fall
 // back to the raw directory link — no worse than today.
@@ -17,7 +17,7 @@ import { promisify } from "util";
 const execFileAsync = promisify(execFile);
 
 const DATA_PATH = new URL("../static/data/dist/agency_index.json", import.meta.url);
-const OUT_PATH = new URL("../src/lib/data/moa-documents.json", import.meta.url);
+const OUT_PATH = new URL("../../shared/src/data/moa-documents.json", import.meta.url);
 
 const agencies = JSON.parse(readFileSync(DATA_PATH, "utf8"));
 const urls = [...new Set(agencies.map((a) => a.moa_url).filter(Boolean))];

@@ -10,7 +10,7 @@
   import { m } from "$lib/paraglide/messages.js";
   import { STATE_NAMES, NAVIGABLE_STATES } from "$lib/states";
   import { GLOSSARY_TERMS, termSlug } from "$lib/glossary/terms";
-  import { MODEL_SLUG, MODEL_SHORT, MODEL_COLORS, MODEL_TEXT_COLORS } from "$lib/colors";
+  import { MODEL_SLUG, MODEL_SHORT, modelChipStyle } from "$lib/colors";
 
   import type { SearchIndexEntry as Agency } from "$lib/homeData.types";
 
@@ -20,7 +20,7 @@
     title: string;
     subtitle?: string;
     href: string;
-    badge?: { label: string; bg: string; fg: string };
+    badge?: { label: string; style: string };
   };
 
   let query = $state("");
@@ -28,6 +28,20 @@
   let activeIdx = $state(0);
   let inputEl: HTMLInputElement | undefined = $state();
   let listEl: HTMLUListElement | undefined = $state();
+  let rootEl: HTMLDivElement | undefined = $state();
+  let panelLeft = $state(0);
+
+  // The panel hangs from the input's left edge, which sits mid-header on a
+  // phone, so a 22rem panel ran off the right side. Slide it left just enough
+  // to keep a gutter. #357
+  function fitPanel() {
+    if (!rootEl || !listEl) return;
+    const left = rootEl.getBoundingClientRect().left;
+    panelLeft = Math.min(0, document.documentElement.clientWidth - 12 - left - listEl.offsetWidth);
+  }
+  $effect(() => {
+    if (dropdownOpen && listEl) fitPanel();
+  });
 
   let agenciesCache: Agency[] | null = null;
   let agenciesLoading = false;
@@ -88,7 +102,7 @@
         subtitle: [a.city, STATE_NAMES[a.state] ?? a.state].filter(Boolean).join(", "),
         href: `/agency/${a.slug}`,
         badge: a.primary_model
-          ? { label: MODEL_SHORT[a.primary_model] ?? a.primary_model, bg: MODEL_COLORS[a.primary_model] ?? "#e2e8f0", fg: MODEL_TEXT_COLORS[a.primary_model] ?? "#0f172a" }
+          ? { label: MODEL_SHORT[a.primary_model] ?? a.primary_model, style: modelChipStyle(a.primary_model) }
           : undefined,
       }));
 
@@ -205,9 +219,9 @@
   }
 </script>
 
-<svelte:window onpointerdown={onOutsidePointer} onkeydown={onGlobalKeydown} />
+<svelte:window onpointerdown={onOutsidePointer} onkeydown={onGlobalKeydown} onresize={fitPanel} />
 
-<div class="command-palette relative ml-3 w-full max-w-[9rem] shrink-0 focus-within:max-w-[16rem] sm:ml-4 sm:max-w-[11rem] sm:focus-within:max-w-[18rem]" style="transition: max-width 160ms ease;">
+<div bind:this={rootEl} class="command-palette relative ml-3 w-full max-w-[9rem] shrink-0 focus-within:max-w-[16rem] sm:ml-4 sm:max-w-[11rem] sm:focus-within:max-w-[18rem]" style="transition: max-width 160ms ease;">
   <div class="relative">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2" style="color: var(--color-ink-500);" aria-hidden="true">
       <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z" />
@@ -238,8 +252,8 @@
       bind:this={listEl}
       id="command-palette-list"
       role="listbox"
-      class="absolute left-0 top-full z-50 mt-1.5 max-h-80 w-[min(22rem,90vw)] overflow-y-auto rounded-lg border py-1.5 shadow-lg"
-      style="border-color: var(--color-paper-200); background: var(--color-paper-50);"
+      class="absolute top-full z-50 mt-1.5 max-h-80 w-[min(22rem,90vw)] overflow-y-auto rounded-lg border py-1.5 shadow-lg"
+      style="left: {panelLeft}px; border-color: var(--color-paper-200); background: var(--color-paper-50);"
     >
       {#if flatResults.length === 0}
         <li class="px-3 py-4 text-center text-sm" style="color: var(--color-ink-500);">{m.search_palette_no_results()}</li>
@@ -268,7 +282,7 @@
               <div class="flex items-center justify-between gap-2">
                 <p class="truncate text-sm font-semibold" style="color: var(--color-ink-900);">{item.title}</p>
                 {#if item.badge}
-                  <span class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold" style="background: {item.badge.bg}; color: {item.badge.fg};">{item.badge.label}</span>
+                  <span class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold" style={item.badge.style}>{item.badge.label}</span>
                 {/if}
               </div>
               {#if item.subtitle}

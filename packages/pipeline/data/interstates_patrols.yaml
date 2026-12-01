@@ -1,0 +1,57 @@
+# State patrols counted on /interstates (#397, #404). A state's whole interstate network counts from the date its
+# patrol's Task Force agreement was signed, until the patrol leaves ICE's list (the roster's terminated_date).
+#
+# Each entry was checked against the agreement's text or official statements that troopers are covered (Nov. 19,
+# 2026, for the post "287(g) on the interstates"). `signed` is the verified date; build-interstates.ts says so when
+# the roster's Task Force date for the slug differs. `parent: true` marks an agreement signed by a parent department
+# rather than the patrol itself; the page's method note lists those states.
+#
+# build-interstates.ts warns about any state agency with a Task Force agreement whose name reads like a patrol or a
+# public-safety department and that is in neither list below. Check it, then add it to one of them.
+patrols:
+  AR: { slug: arkansas-state-police-department-ar, name: Arkansas State Police, signed: "2025-07-07" }
+  FL:
+    slug: florida-department-of-highway-safety-and-motor-vehicles-division-of-highway-patrol-fl
+    name: Florida Highway Patrol
+    signed: "2025-02-07"
+  ID: { slug: idaho-state-police-department-id, name: Idaho State Police, signed: "2025-06-05" }
+  IN: { slug: indiana-state-police-department-in, name: Indiana State Police, signed: "2025-08-04" }
+  LA: { slug: louisiana-state-police-department-la, name: Louisiana State Police, signed: "2025-05-20" }
+  MO: { slug: missouri-highway-patrol-mo, name: Missouri State Highway Patrol, signed: "2025-03-21" }
+  NC: { slug: north-carolina-state-highway-patrol-nc, name: North Carolina State Highway Patrol, signed: "2026-09-27" }
+  NE: { slug: nebraska-state-patrol-ne, name: Nebraska State Patrol, signed: "2025-08-28" }
+  NH: { slug: new-hampshire-state-police-department-nh, name: New Hampshire State Police, signed: "2025-04-25" }
+  SD: { slug: south-dakota-highway-patrol-sd, name: South Dakota Highway Patrol, signed: "2025-05-22" }
+  TX:
+    slug: texas-department-of-public-safety-texas-highway-patrol-tx
+    name: Texas Highway Patrol (DPS)
+    signed: "2025-11-03"
+  WV: { slug: west-virginia-state-police-department-wv, name: West Virginia State Police, signed: "2025-07-23" }
+  WY: { slug: wyoming-state-highway-patrol-wy, name: Wyoming Highway Patrol, signed: "2025-07-24" }
+  GA: { slug: georgia-department-of-public-safety-ga, name: Georgia Department of Public Safety, signed: "2025-03-10", parent: true }
+  IA: { slug: iowa-department-of-public-safety-ia, name: Iowa Department of Public Safety, signed: "2025-03-26", parent: true }
+  MS:
+    slug: mississippi-department-of-public-safety-ms
+    name: Mississippi Department of Public Safety
+    signed: "2025-12-08"
+    parent: true
+  OK: { slug: oklahoma-department-of-public-safety-ok, name: Oklahoma Department of Public Safety, signed: "2025-02-18", parent: true }
+  SC:
+    slug: south-carolina-department-of-public-safety-sc
+    name: South Carolina Department of Public Safety
+    signed: "2025-08-28"
+    parent: true
+  TN:
+    slug: tennessee-department-of-safety-and-homeland-security-tn
+    name: Tennessee Department of Safety and Homeland Security
+    signed: "2025-05-13"
+    parent: true
+  MT: { slug: montana-department-of-justice-mt, name: Montana Department of Justice, signed: "2025-02-20", parent: true }
+
+# Checked and not counted as a state patrol.
+not_patrols:
+  arkansas-department-of-public-safety-ar: Parent of the Arkansas State Police, which is counted from its own earlier agreement.
+  arkansas-department-of-public-safety-crime-information-center-ar: A records center, not a patrol.
+  dalworthington-gardens-department-of-public-safety-tx: A city's department, listed by ICE as a state agency.
+  north-carolina-department-of-public-safety-alcohol-law-enforcement-division-nc: Alcohol enforcement, not a patrol.
+  texas-department-of-public-safety-criminal-investigations-division-tx: Investigations; the Highway Patrol is counted.

@@ -4,7 +4,7 @@
 // no duplicated trend logic, and the video's headline numbers can't drift from
 // the site's. Server-only (the `/server/` segment keeps it out of the client
 // bundle); the pure shapes live in $lib/homeData.types.
-import { buildTimeline } from "$lib/timeline";
+import { buildTimeline, historyCarriers } from "$lib/timeline";
 import { MODEL_SLUG } from "$lib/colors";
 import { readStaticData } from "$lib/server/staticData";
 import type {
@@ -136,21 +136,7 @@ export const buildHomeData = async (): Promise<PageData> => {
 
     const sampleMonthly = (group: Agency[]): TrendSeries => {
       const out: TrendSeries = { jail: [], taskforce: [], wso: [] };
-      // The ingest unions history across upstream rows that share a
-      // historyKey — duplicate rows of one real-world agency (separate
-      // per-model agreements) carry identical event lists, so replaying every
-      // row would double-count each of its models. Replay one carrier per
-      // key, normalized the same way ingest's historyKey is (the duplicate
-      // rows can differ by punctuation glyph, e.g. curly vs straight
-      // apostrophe).
-      const seen = new Set<string>();
-      const carriers = group.filter((a) => {
-        const k = `${a.state}\x00${a.name.toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim()}`;
-        if (seen.has(k)) return false;
-        seen.add(k);
-        return true;
-      });
-      const pts = buildTimeline(carriers);
+      const pts = buildTimeline(historyCarriers(group));
       if (pts.length) {
         // Month value = the last replayed point in or before that month.
         let i = -1;

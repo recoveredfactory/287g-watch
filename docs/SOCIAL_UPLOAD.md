@@ -279,6 +279,60 @@ gh secret set INSTAGRAM_USER_ID      --env prod        # real IG user id
 
 ---
 
+# The new-agencies Reel (#351)
+
+The week's signings as a 9:16 Reel: `/<lang>/video/new-agencies` (preview with
+`?preview`). Every data deploy bakes it with the other cuts
+(`bake-new-agencies-video.mjs`, through `deploy.mjs --bake-video`) and
+publishes `new-agencies-latest-<lang>.{mp4,png,json}` to the archive bucket. The
+JSON carries the ICE update the Reel covers (`release`), the week, the count and
+the caption, which the page writes from the `reel_caption_*` messages.
+
+The `post-reel` job (the reusable `post-reel.yml`) then runs
+`post-new-agencies-reel.mjs`. **The gate is the data:** it acts on a platform
+and language only when that Reel's `release` is newer than the one recorded in
+`social/new-agencies-posted.json` in the bucket, and the week has at least one
+signing. A code-only redeploy re-bakes the same release and does nothing.
+
+Two platforms: Instagram (a public Reel with its cover) and YouTube (a Short,
+uploaded private because the API project is unverified; the summary email links
+the Studio page to publish it). A platform without credentials is skipped and
+stays pending.
+
+How the cron acts depends on the `REEL_AUTOPOST` variable:
+
+- unset: it **emails** the Reels, covers, titles and captions for a manual
+  post, and records the release on every platform so nothing repeats;
+- `true`: it **posts** each pending Reel, records each as it lands, and emails
+  a summary.
+
+Dispatch **Post the new-agencies Reel** by hand (Actions tab, or
+`gh workflow run post-reel.yml -f mode=post -f only=instagram -f lang=en`) to
+test, to post a release the cron only emailed, or to repost (`-f repost=true`).
+
+To turn on Instagram with the Daybook's Meta system user (the values are in
+recoveredfactory-site's `social` environment, as `DAYBOOK_META_SYSTEM_TOKEN`
+and `DAYBOOK_META_APP_SECRET`; GitHub can't copy secrets between repos, so
+paste them):
+
+```sh
+gh secret set INSTAGRAM_ACCESS_TOKEN --env prod     # the Daybook system user token
+gh secret set INSTAGRAM_APP_SECRET   --env prod     # the same Meta app's secret (appsecret_proof)
+gh variable set INSTAGRAM_USER_ID --env prod --body 17841431912758590   # @recoveredfactory
+gh variable set REEL_AUTOPOST     --body true       # when the cron should post on its own
+```
+
+By hand (under `sst shell`, so the bucket resolves):
+
+```sh
+pnpm social:reel:prod                          # dry run: what's pending, captions
+pnpm social:reel:prod -- --notify-only         # email it and record it
+pnpm social:reel:prod -- --confirm             # post it and record it
+pnpm social:reel:prod -- --confirm --only youtube --repost --lang es   # one platform, again
+```
+
+---
+
 # Notifications (email via Amazon SES)
 
 On each data change the `post-social` job sends one **"your move"** email

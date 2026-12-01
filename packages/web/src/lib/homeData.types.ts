@@ -63,6 +63,7 @@ export type Agency = {
   name: string;
   state: string;
   county?: string;
+  county_fips?: string | null;
   city?: string;
   agency_type: string;
   models: string[];

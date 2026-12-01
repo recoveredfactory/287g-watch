@@ -141,13 +141,13 @@
 
     <div class="shrink-0 text-right font-mono text-xs tabular-nums text-ink-700 sm:text-sm">
       <div class="font-semibold text-ink-900">{monthLabel(Math.min(cursorIdx, labelMaxIdx))}</div>
-      <div class="text-[10px] uppercase tracking-wider text-ink-500 sm:text-xs">
+      <div class="text-[10px] uppercase tracking-wider text-ink-700 sm:text-xs">
         {m.home_scrubber_active({ count: intFmt.format(countAtCursor) })}
       </div>
     </div>
   </div>
 
-  <p class="text-[11px] italic leading-snug text-ink-500 sm:text-xs">
+  <p class="text-[11px] italic leading-snug text-ink-700 sm:text-xs">
     {m.timeline_data_caveat()}
   </p>
 </div>

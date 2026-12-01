@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { panLimit, ZOOM_OUT_ALLOWANCE } from "$lib/map/limits";
   import { onMount, onDestroy } from "svelte";
   import { goto } from "$app/navigation";
   import { browser } from "$app/environment";
@@ -6,6 +7,7 @@
   import { toInsetCoords, INSET_TRANSFORMS } from "$lib/insetTransforms";
   import { STATE_NAMES } from "$lib/states";
   import { ensurePmtilesProtocol, pmtilesBaseSource, PMTILES_GLYPHS } from "$lib/map/pmtiles";
+  import { ROAD_COLORS, roadLayers } from "$lib/map/roads";
 
   export let selectedStates: Set<string> = new Set();
 
@@ -56,6 +58,8 @@
   // map and the faint title-card backdrop — and waits for both before baking, so
   // it can't lean on the single `window.__mapReady` global alone.
   export let onReady: (() => void) | null = null;
+  // Optional: called just before a dot or its popup navigates to an agency page (homepage analytics, #349).
+  export let onAgencyOpen: ((slug: string) => void) | null = null;
 
   // State-page "focus" mode: highlight the selected state(s) with a brighter
   // fill + accent border and dim every agency dot outside the selection. Lets a
@@ -101,11 +105,6 @@
     line: "#656C75",
     lineWidth: 0.7,
     county: "#DADEE2",
-    roadCasing: "#FDFDFD",
-    roadFill: "#7D8A99",
-    roadMajorCasing: "#FDFDFD",
-    roadMajorFill: "#6A798B",
-    roadMedium: "#7D8A99",
     dotStroke: "rgba(253,253,253,0.9)",
     dotStrokeWidth: 0.9,
     text: "#393F46",
@@ -116,6 +115,8 @@
     // subject without competing with the rose accent used for actual
     // notices/CTAs elsewhere on the site.
     stateHighlight: "#FDFDFD",
+    // The other states in focus mode: the grey the agency map gives non-current states.
+    stateOutside: "#D4D8DD",
     highlightLine: "#393F46",
     highlightLineWidth: 1.6,
   };
@@ -185,12 +186,15 @@
   function fitToSelection() {
     if (!map) return;
     if (selectedStates.size === 0) {
+      map.setMinZoom(nationalFloor);
+      map.setMaxBounds(nationalView);
       map.fitBounds(activeBounds, { padding: activePadding, duration: 500 });
       return;
     }
     const polyBounds = getPolygonBounds(selectedStates);
     if (polyBounds) {
-      map.fitBounds(polyBounds, { padding: focusPadding, duration: 500, maxZoom: focusMaxZoom });
+      if (focusSelected) floorZoomNear(polyBounds);
+      else map.fitBounds(polyBounds, { padding: focusPadding, duration: 500, maxZoom: focusMaxZoom });
       return;
     }
     const points = agencies
@@ -208,6 +212,55 @@
       if (lat > maxLat) maxLat = lat;
     }
     map.fitBounds([[minLng, minLat], [maxLng, maxLat]], { padding: 60, duration: 500, maxZoom: 8 });
+  }
+
+  let nationalFloor = 1;
+  let nationalView: [[number, number], [number, number]] | null = null;
+  function lockNationalView() {
+    if (!map) return;
+    nationalFloor = map.getZoom();
+    const b = map.getBounds();
+    const canvas = map.getCanvas();
+    nationalView = panLimit([[b.getWest(), b.getSouth()], [b.getEast(), b.getNorth()]], nationalFloor, canvas.clientWidth, canvas.clientHeight);
+    map.setMinZoom(nationalFloor);
+    map.setMaxBounds(nationalView);
+  }
+  // New limits for a resized map without moving the camera.
+  function relockInPlace() {
+    if (!map) return;
+    const canvas = map.getCanvas();
+    const national = map.cameraForBounds(activeBounds, { padding: activePadding });
+    if (national?.zoom != null) {
+      nationalFloor = national.zoom;
+      nationalView = panLimit(activeBounds, nationalFloor, canvas.clientWidth, canvas.clientHeight);
+    }
+    const poly = focusSelected && selectedStates.size > 0 ? getPolygonBounds(selectedStates) : null;
+    const focus = poly ? map.cameraForBounds(poly, { padding: focusPadding, maxZoom: focusMaxZoom }) : null;
+    if (poly && focus?.zoom != null) {
+      const floor = Math.max(nationalFloor, focus.zoom - ZOOM_OUT_ALLOWANCE);
+      map.setMinZoom(floor);
+      map.setMaxBounds(panLimit(poly, floor, canvas.clientWidth, canvas.clientHeight));
+    } else {
+      map.setMinZoom(nationalFloor);
+      map.setMaxBounds(nationalView);
+    }
+  }
+  // Limits lift for the flight and land after it, so the camera is never snapped to a floor or box
+  // it has not reached yet; the token drops a landing a newer selection has overtaken.
+  let focusToken = 0;
+  function floorZoomNear(bounds: [[number, number], [number, number]]) {
+    if (!map) return;
+    const token = ++focusToken;
+    map.setMaxBounds(null);
+    map.setMinZoom(nationalFloor);
+    map.once("moveend", () => {
+      if (!map || token !== focusToken) return;
+      const floor = Math.max(nationalFloor, map.getZoom() - ZOOM_OUT_ALLOWANCE);
+      const canvas = map.getCanvas();
+      map.setMinZoom(floor);
+      map.setMaxBounds(panLimit(bounds, floor, canvas.clientWidth, canvas.clientHeight));
+    });
+    map.fitBounds(bounds, { padding: focusPadding, duration: 500, maxZoom: focusMaxZoom });
   }
 
   $: selectedStates, fitToSelection();
@@ -410,6 +463,9 @@
   const NEWOLD_LINE_WIDTH = 0.9;
   $: newOldStateFill = colorMode === "newOld" ? NEWOLD_STATE_FILL : C.state;
   $: newOldStateLine = colorMode === "newOld" ? NEWOLD_STATE_LINE : C.line;
+  // In focus mode the states around the selection are greyed, so the selection reads as the subject.
+  $: baseStateFill = focusSelected && selectedStates.size > 0 ? C.stateOutside : newOldStateFill;
+  $: if (map && map.getLayer && map.getLayer("state-fills")) map.setPaintProperty("state-fills", "fill-color", baseStateFill);
   const localRevealExpr = (progress: number): any => {
     const p1 = progress * (1 + REVEAL_BAND);
     return ["max", 0, ["min", 1, ["/", ["-", p1, ["get", "seq"]], REVEAL_BAND]]];
@@ -466,12 +522,18 @@
 
     const ro = new ResizeObserver(() => {
       if (!map) return;
+      // Measured before the resize, and the pan limit lifted for it: a limit narrower than the
+      // resized map makes MapLibre zoom in to fit it, which would read as "not at the floor".
+      const atFloor = map.getZoom() <= map.getMinZoom() + 0.15;
+      map.setMaxBounds(null);
       map.resize();
-      // If the user is at (or below) the floor zoom, re-fit and update the floor
-      // so the map stays snug in the container after orientation changes
-      if (map.getZoom() <= map.getMinZoom() + 0.15) {
+      if (atFloor) {
+        map.setMinZoom(1);
         map.fitBounds(FIT_BOUNDS, FIT_OPTIONS);
-        map.setMinZoom(map.getZoom());
+        lockNationalView();
+        if (focusSelected && selectedStates.size > 0) fitToSelection();
+      } else {
+        relockInPlace();
       }
     });
     ro.observe(container);
@@ -492,6 +554,8 @@
       fitBoundsOptions: FIT_OPTIONS,
       minZoom: 1,   // overridden on load below
       maxZoom: 14,
+      // Resizes go through the observer above, which lifts the pan limit first.
+      trackResize: false,
       attributionControl: { compact: true },
     });
 
@@ -502,7 +566,7 @@
       // then re-fit so the full map fills the container, then lock the floor zoom.
       map.resize();
       map.fitBounds(FIT_BOUNDS, FIT_OPTIONS);
-      map.setMinZoom(map.getZoom());
+      lockNationalView();
 
       // Don't hijack page scroll at the locked-floor zoom — at full zoom-out
       // there's nothing to scroll-zoom into anyway, and a wheel over the map
@@ -529,7 +593,7 @@
         type: "fill",
         source: "states",
         filter: insetFilter,
-        paint: { "fill-color": newOldStateFill, "fill-opacity": 1 },
+        paint: { "fill-color": baseStateFill, "fill-opacity": 1 },
       });
 
       // Focus highlight: brighter fill for the selected state(s), drawn over the
@@ -617,7 +681,7 @@
         source: "highways-static",
         maxzoom: 4.5,
         paint: {
-          "line-color": C.roadCasing,
+          "line-color": ROAD_COLORS.casing,
           "line-width": ["interpolate", ["linear"], ["zoom"], 1, 1.2, 4, 2.2],
           "line-opacity": ["interpolate", ["linear"], ["zoom"], 1, 0.35, 3.5, 0.35, 4.5, 0],
         },
@@ -628,7 +692,7 @@
         source: "highways-static",
         maxzoom: 4.5,
         paint: {
-          "line-color": C.roadFill,
+          "line-color": ROAD_COLORS.highway,
           "line-width": ["interpolate", ["linear"], ["zoom"], 1, 0.5, 4, 1.0],
           "line-opacity": ["interpolate", ["linear"], ["zoom"], 1, 0.5, 3.5, 0.5, 4.5, 0],
         },
@@ -640,104 +704,8 @@
       // intentionally left without road/city detail in this iteration.
       map.addSource("base", pmtilesBaseSource());
 
-      // Interstates (kind: highway) — visible at every zoom, including the
-      // national view. They're the connective tissue readers expect to see.
-      // Min line-widths are bumped so the network reads as a network at
-      // the locked-floor zoom, not just a hint.
-      map.addLayer({
-        id: "road-highway-casing",
-        type: "line",
-        source: "base",
-        "source-layer": "roads",
-        filter: ["==", ["get", "kind"], "highway"],
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: {
-          "line-color": C.roadCasing,
-          "line-width": ["interpolate", ["linear"], ["zoom"], 2, 1.8, 5, 2.6, 9, 4.6, 12, 6.4, 15, 8],
-          // Fades in 3.5→4.5 as the static overlay fades out — single highway at every zoom.
-          "line-opacity": ["interpolate", ["linear"], ["zoom"], 3.5, 0, 4.5, 0.8],
-        },
-      });
-
-      map.addLayer({
-        id: "road-highway-fill",
-        type: "line",
-        source: "base",
-        "source-layer": "roads",
-        filter: ["==", ["get", "kind"], "highway"],
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: {
-          "line-color": C.roadFill,
-          "line-width": ["interpolate", ["linear"], ["zoom"], 2, 0.8, 5, 1.3, 9, 2.5, 12, 3.8, 15, 4.8],
-          "line-opacity": ["interpolate", ["linear"], ["zoom"], 3.5, 0, 4.5, 0.95],
-        },
-      });
-
-      // US/state highways — shown from the national view (fading in with the
-      // interstates at 3.5→4.5), because agencies string along these corridors,
-      // so seeing the network explains the dot clustering. Faint hint when
-      // zoomed out, fuller as you zoom in.
-      map.addLayer({
-        id: "road-major-casing",
-        type: "line",
-        source: "base",
-        "source-layer": "roads",
-        minzoom: 3,
-        filter: ["==", ["get", "kind"], "major_road"],
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: {
-          "line-color": C.roadMajorCasing,
-          "line-width": ["interpolate", ["linear"], ["zoom"], 3, 0.6, 5, 1.0, 9, 2.5, 12, 4.2, 15, 5.4],
-          "line-opacity": ["interpolate", ["linear"], ["zoom"], 3.5, 0, 4.5, 0.6, 8, 0.8],
-        },
-      });
-
-      map.addLayer({
-        id: "road-major-fill",
-        type: "line",
-        source: "base",
-        "source-layer": "roads",
-        minzoom: 3,
-        filter: ["==", ["get", "kind"], "major_road"],
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: {
-          "line-color": C.roadMajorFill,
-          "line-width": ["interpolate", ["linear"], ["zoom"], 3, 0.35, 5, 0.5, 9, 1.5, 12, 2.7, 15, 3.5],
-          "line-opacity": ["interpolate", ["linear"], ["zoom"], 3.5, 0, 4.5, 0.7, 8, 0.95],
-        },
-      });
-
-      // Medium roads fade in approaching city zoom for context
-      map.addLayer({
-        id: "road-medium",
-        type: "line",
-        source: "base",
-        "source-layer": "roads",
-        minzoom: 7,
-        filter: ["==", ["get", "kind"], "medium_road"],
-        paint: {
-          "line-color": C.roadMedium,
-          "line-width": ["interpolate", ["linear"], ["zoom"], 7, 0.3, 12, 1.6, 15, 2.6],
-          "line-opacity": ["interpolate", ["linear"], ["zoom"], 7, 0, 8, 0.85],
-        },
-      });
-
-      // Minor roads / local streets — only once zoomed into a city, so the
-      // urban grid fills in under the dots instead of an empty slate. Kept
-      // faint so it reads as texture, not a full street map.
-      map.addLayer({
-        id: "road-minor",
-        type: "line",
-        source: "base",
-        "source-layer": "roads",
-        minzoom: 11,
-        filter: ["==", ["get", "kind"], "minor_road"],
-        paint: {
-          "line-color": C.roadMedium,
-          "line-width": ["interpolate", ["linear"], ["zoom"], 11, 0.25, 14, 1, 16, 1.8],
-          "line-opacity": ["interpolate", ["linear"], ["zoom"], 11, 0, 12.5, 0.6],
-        },
-      });
+      // Roads, on the same zoom rule as the state and agency maps.
+      for (const layer of roadLayers()) map.addLayer(layer);
 
       // Place labels — Protomaps `population_rank`: lower = more populous.
       // Tiered so the national view shows only the biggest cities and more
@@ -937,7 +905,7 @@
             el.style.cursor = "pointer";
             el.addEventListener(
               "click",
-              (ev) => { ev.stopPropagation(); goto(`/agency/${p.slug}`); },
+              (ev) => { ev.stopPropagation(); onAgencyOpen?.(p.slug); goto(`/agency/${p.slug}`); },
               { once: true },
             );
           }
@@ -975,7 +943,10 @@
           showPopupForFeature(f);
           return;
         }
-        if (slug) goto(`/agency/${slug}`);
+        if (slug) {
+          onAgencyOpen?.(slug);
+          goto(`/agency/${slug}`);
+        }
       });
 
       // Touch: tap on empty map dismisses the popup. Hover devices already

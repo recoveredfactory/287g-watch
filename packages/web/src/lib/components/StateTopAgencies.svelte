@@ -23,7 +23,7 @@
   <ul class="mt-2 space-y-2.5">
     {#each agencies as a}
       <li class="flex items-start gap-2 text-sm">
-        <span class="mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full" style="background: {MODEL_COLORS[a.model] ?? '#656C75'};"></span>
+        <span class="mt-1.5 inline-block h-2 w-2 shrink-0 rounded-[1px]" style="background: {MODEL_COLORS[a.model] ?? '#656C75'};"></span>
         <a
           href={localizeHref(`/agency/${a.slug}`)}
           class="text-ink-700 no-underline leading-snug hover:underline"

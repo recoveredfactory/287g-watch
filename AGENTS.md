@@ -62,10 +62,13 @@ When something breaks, report what you measured, not a story that fits the times
 
 After any change to `packages/pipeline/ingest.ts`, run `pnpm pipeline` and verify the output makes sense:
 
-- Active agency count should be in the range of 2,100–2,400 (2,261 as of the 2026-10-07 snapshot). `agency_index.json` is **active-only**; departures live in `terminated_agencies.json` (112)
+- Active agency count should be in the range of 2,250–2,550 (2,412 as of the 2026-11-19 snapshot). `agency_index.json` is **active-only**; departures live in `terminated_agencies.json` (115) and agencies missing from only the last one or two snapshots in `pending_agencies.json` (3)
 - All or nearly all agencies should have a `signed_date` (currently 100%)
-- Geocoded percentage should be above 90% (95.5% as of 2026-10-07; most of the rest are statewide agencies kept off-map by design)
-- Model breakdown should show Task Force as the plurality (1,887 TFM / 568 WSO / 183 JEM)
+- Geocoded percentage should be above 90% (2,314 of 2,318 mappable agencies as of 2026-11-19; the 93 statewide agencies are off-map by design)
+- Nearly every agency that is not a state agency should have a `county_fips` (all but 21 as of 2026-11-19). ICE leaves the county blank for most Florida cities, so the FBI record's county fills it; a jump here means that backfill broke and every county count is wrong (#413)
+- Model breakdown should show Task Force as the plurality (2,041 TFM / 581 WSO / 185 JEM)
+- The three files the CI deploy gate hashes (`agency_index.json`, `state_meta.json`, `terminated_agencies.json`) must come out byte-identical from two runs on the same snapshot. A run date belongs in `roster_meta.json` or `provenance.json`, never in those three
+- Roster events must hold together, or ingest throws (`rosterEventProblems` in `lib/roster.ts`, #442): no agency added and removed on one date, each departure dated by the first snapshot without it, where its history drops to no models. The run also logs every garbled-row and rename fold it makes; read them
 
 Update these figures when they drift rather than working around them — a sanity range that lags reality trains everyone to ignore it.
 

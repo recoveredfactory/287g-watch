@@ -36,6 +36,13 @@ export const MODEL_DARK_COLORS: Record<string, string> = {
   "Warrant Service Officer": "#2F4A22",
 };
 
+// The light label every model badge uses: a pale wash, a half-strength border, dark text.
+export const modelChipStyle = (model: string | null | undefined): string => {
+  const c = (model && MODEL_COLORS[model]) || "#94a3b8";
+  const dark = (model && MODEL_DARK_COLORS[model]) || "#393F46";
+  return `background: ${c}22; border: 1px solid ${c}88; color: ${dark};`;
+};
+
 export const MODEL_ORDER: string[] = [
   "Warrant Service Officer",
   "Jail Enforcement Model",
@@ -53,6 +60,9 @@ export const MODEL_SHORT: Record<string, string> = {
   "Task Force Model": "Task Force",
   "Warrant Service Officer": "Warrant Service",
 };
+
+// 2024 presidential vote shares on the elections block: the two major candidates and everyone else.
+export const VOTE_COLORS = { trump: "#B5483F", harris: "#3F6C9C", other: "#B8AE9B" } as const;
 
 export const MODEL_MINI: Record<string, string> = {
   "Jail Enforcement Model": "JEM",

@@ -9,7 +9,7 @@
   //         <X,XXX> agreements      (the count AT the cursor, dynamic)
   // Shares the precomputed national series + the Jan-2025 month-index epoch with
   // TrendCharts, so the playhead lines up with the map cursor.
-  import { MODEL_ORDER, MODEL_COLORS, MODEL_SLUG } from "$lib/colors";
+  import { MODEL_ORDER, MODEL_COLORS, MODEL_DARK_COLORS, MODEL_SLUG } from "$lib/colors";
   import { interpAt } from "$lib/trendSample";
   import { getLocale } from "$lib/paraglide/runtime";
   import { m } from "$lib/paraglide/messages.js";
@@ -124,10 +124,10 @@
   {#if months.length > 1}
     <svg viewBox="0 0 {W} {H}" class="block w-full" role="img" aria-label={m.trend_aria_label()}>
       {#each gridYs as gy}
-        <line x1={PAD.l} y1={gy} x2={W - PAD.r} y2={gy} stroke="rgba(255,255,255,0.16)" />
+        <line x1={PAD.l} y1={gy} x2={W - PAD.r} y2={gy} stroke="var(--color-paper-200)" />
       {/each}
       {#each ticks as t, i}
-        <text x={xAt(t)} y={H - 12} text-anchor={i === 0 ? "start" : "end"} fill="#94a3b8" style="font-size: 34px;">{monthLabelShort(t)}</text>
+        <text x={xAt(t)} y={H - 12} text-anchor={i === 0 ? "start" : "end"} fill="var(--color-ink-500)" style="font-size: 34px;">{monthLabelShort(t)}</text>
       {/each}
 
       {#each series as s}
@@ -135,16 +135,16 @@
       {/each}
 
       <!-- Playhead: vertical guide + a dot riding each growing line -->
-      <line x1={dotX} y1={PAD.t} x2={dotX} y2={baselineY} stroke="rgba(255,255,255,0.28)" stroke-width="1.5" stroke-dasharray="5 4" />
+      <line x1={dotX} y1={PAD.t} x2={dotX} y2={baselineY} stroke="var(--color-ink-500)" stroke-width="1.5" stroke-dasharray="5 4" />
       {#each series as s}
-        <circle cx={dotX} cy={yAt(valAt(s.values))} r="6" fill={MODEL_COLORS[s.model]} stroke="#0c1117" stroke-width="2" />
+        <circle cx={dotX} cy={yAt(valAt(s.values))} r="6" fill={MODEL_COLORS[s.model]} stroke="var(--color-paper-50)" stroke-width="2" />
       {/each}
 
       <!-- Big end labels: model name + live count -->
       {#each endLabels as l}
-        <text x={labelX} y={l.y - 8} fill={MODEL_COLORS[l.model]} style="font-size: 30px; font-weight: 600;">{l.model}</text>
-        <text x={labelX} y={l.y + 42} fill="#ffffff" style="font-weight: 800;">
-          <tspan style="font-size: 58px;" fill={MODEL_COLORS[l.model]}>{nf.format(l.value)}</tspan><tspan dx="12" style="font-size: 30px; font-weight: 600;" fill="#cbd5e1">{m.video_agreements()}</tspan>
+        <text x={labelX} y={l.y - 8} fill={MODEL_DARK_COLORS[l.model]} style="font-size: 30px; font-weight: 600;">{l.model}</text>
+        <text x={labelX} y={l.y + 42} fill="var(--color-ink-900)" style="font-weight: 800;">
+          <tspan style="font-size: 58px;" fill={MODEL_DARK_COLORS[l.model]}>{nf.format(l.value)}</tspan><tspan dx="12" style="font-size: 30px; font-weight: 600;" fill="var(--color-ink-500)">{m.video_agreements()}</tspan>
         </text>
       {/each}
     </svg>

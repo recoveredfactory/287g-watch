@@ -1,0 +1,24 @@
+# 287(g) Watch
+
+> 287(g) Watch tracks the local police and sheriff's departments that work with U.S. Immigration and Customs Enforcement (ICE) under Section 287(g) of the Immigration and Nationality Act. It is a civic data project of Recovered Factory. The data is free to reuse under CC BY 4.0: credit "287(g) Watch, a project of Recovered Factory" with a link to https://287g.recoveredfactory.net.
+
+To answer questions from the data, use the read-only MCP server rather than scraping the pages. It needs no account or key, and every answer carries its sources, the date of each dataset it used and a link to the matching page on the site.
+
+- MCP server (Streamable HTTP): https://mcp.287g.recoveredfactory.net/mcp
+- How to connect an assistant: https://287g.recoveredfactory.net/connect
+
+## Pages
+
+- [States](https://287g.recoveredfactory.net/states): every state's agreements, recent changes and news
+- [Timeline](https://287g.recoveredfactory.net/timeline): how the program has grown
+- [Glossary](https://287g.recoveredfactory.net/glossary): the agreement models and other terms
+- [About and methodology](https://287g.recoveredfactory.net/about): sources, methods and the license
+
+## Data
+
+- [Downloads](https://287g.recoveredfactory.net/downloads): the agency list as a CSV, with a data dictionary
+- [Provenance](https://287g.recoveredfactory.net/data/dist/provenance.json): every dataset with its sources, checksum and as-of date
+
+## Optional
+
+- Spanish pages live under https://287g.recoveredfactory.net/es/

@@ -1,14 +1,18 @@
 <script lang="ts">
   import type { PageData } from "./$types";
   import type { Agreement, HistoryEvent } from "$lib/homeData.types";
-  import { MODEL_COLORS, MODEL_TEXT_COLORS, MODEL_SHORT, MODEL_SLUG } from "$lib/colors";
+  import { MODEL_COLORS, MODEL_SHORT, MODEL_SLUG, modelChipStyle } from "$lib/colors";
   import { STATE_NAMES } from "$lib/states";
   import { getLocale } from "$lib/paraglide/runtime";
   import { localizeHref } from "$lib/localizeHref";
   import { m } from "$lib/paraglide/messages.js";
   import { ogImage } from "$lib/ogImage";
+  import AgencyElections from "$lib/components/AgencyElections.svelte";
   import AgencyMap from "$lib/components/AgencyMap.svelte";
   import Gloss from "$lib/components/Gloss.svelte";
+  import { SHOW_SUCCESS_STORIES } from "$lib/features";
+  import MonthlyBars from "$lib/components/MonthlyBars.svelte";
+  import { completeMonths, spanWindow, type DataSpan } from "$lib/ddpStats";
 
   export let data: PageData;
   const seen = new Set<string>();
@@ -16,9 +20,17 @@
   // Reactive destructure so navigating between agencies (e.g. via the header
   // search — same dynamic route, same component instance) actually refreshes
   // content.
-  $: ({ agency, relatedAgencies, muckrock } = data);
+  $: ({ agency, relatedAgencies, muckrock, elections, successStories, detainerStats, detainerSpan } = data);
 
   const MUCKROCK_SIGNUP_URL = "https://accounts.muckrock.com/accounts/signup/";
+
+  // Only JEM/TFM/WSO have a short display form (MODEL_SHORT) — the story
+  // PDFs also use officer-title phrases ("Designated Immigration Officer",
+  // "Deportation Officer") that aren't 287(g) program models at all, so
+  // those fall back to their own raw text rather than being forced into
+  // MODEL_SHORT's three-entry map.
+  const storyModelLabel = (modelType: string | null): string | null =>
+    modelType ? (MODEL_SHORT[modelType] ?? modelType) : null;
 
   const statusLabel = (status: string): string => {
     switch (status) {
@@ -73,7 +85,15 @@
     ],
   });
 
-  const intFmt = new Intl.NumberFormat();
+  const localeTag = getLocale() === "es" ? "es-MX" : "en-US";
+  const intFmt = new Intl.NumberFormat(localeTag);
+  const monthYearFmt = new Intl.DateTimeFormat(localeTag, { year: "numeric", month: "long", timeZone: "UTC" });
+  const ddpDateFmt = new Intl.DateTimeFormat(localeTag, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+  const fullMonthsWindow = (span: DataSpan) => {
+    const months = completeMonths(span);
+    const label = (ym: string) => monthYearFmt.format(new Date(`${ym}-01T00:00:00Z`));
+    return { from: label(months[0]), to: label(months[months.length - 1]) };
+  };
 
   // MOA dates (date_signed, date_filename) are free text exactly as written in
   // the document — "9/22/2025", "1/26/26", "March 17, 2025" — or a MMDDYY
@@ -103,7 +123,6 @@
     const iso = toIsoDate(d);
     if (!iso) return null;
     try {
-      const localeTag = getLocale() === "es" ? "es-MX" : "en-US";
       return new Intl.DateTimeFormat(localeTag, {
         year: "numeric",
         month: "long",
@@ -173,7 +192,9 @@
   // Agreement history, re-keyed on signing dates. ICE's roster snapshots tell us
   // when a model was first *detected* (event.date); the signed MOAs tell us when
   // it was actually *signed*. We show the signing date as the primary date on the
-  // timeline — falling back to the detection date when no signed PDF exists.
+  // timeline. When a model's PDF has no readable date, the agency's first models
+  // fall back to ICE's own signing date for the agency (`signed_date`, its earliest
+  // report, #118) and later additions to the detection date. #356
   //
   // The "first seen in ICE data" note is only worth showing when detection lagged
   // signing past FIRST_SEEN_LAG_MS: ICE publishes 2–3 roster updates a week, so a
@@ -214,8 +235,8 @@
     if (idx === -1) idx = 0; // none on/before detection → earliest remaining
     return dates.splice(idx, 1)[0];
   }
-  $: historyRows = buildHistoryRows(agency.history ?? [], signedDatesByModel);
-  function buildHistoryRows(history: HistoryEvent[], signed: Map<string, string[]>): HistoryRow[] {
+  $: historyRows = buildHistoryRows(agency.history ?? [], signedDatesByModel, agency.signed_date ?? null);
+  function buildHistoryRows(history: HistoryEvent[], signed: Map<string, string[]>, agencySigned: string | null): HistoryRow[] {
     const rows: HistoryRow[] = [];
     // Copy each model's signings so takeSignedDate can consume them without
     // mutating the shared map, and walk events oldest→newest so earlier adds
@@ -223,12 +244,15 @@
     const remaining = new Map<string, string[]>();
     for (const [model, list] of signed) remaining.set(model, [...list]);
     const events = [...history].sort((a, b) => +new Date(a.date) - +new Date(b.date));
+    // signed_date is the agency's earliest signing, so it can only stand in for
+    // the models that entered the roster first.
+    let firstAdd = true;
     for (const ev of events) {
       // Group this event's added models by their effective (signing) date, so a
       // same-snapshot batch signed on different days splits into separate rows.
       const groups = new Map<string, HistoryRow>();
       for (const model of ev.added) {
-        const s = takeSignedDate(remaining.get(model), ev.date);
+        const s = takeSignedDate(remaining.get(model), ev.date) ?? (firstAdd ? agencySigned : null);
         const date = s ?? ev.date;
         const key = `${date}|${s ? "s" : "d"}`;
         let g = groups.get(key);
@@ -240,6 +264,7 @@
         g.added.push(model);
       }
       rows.push(...groups.values());
+      if (ev.added.length > 0) firstAdd = false;
       if (ev.removed.length > 0) {
         rows.push({ date: ev.date, detectionDate: ev.date, flagFirstSeen: false, added: [], removed: ev.removed });
       }
@@ -286,9 +311,7 @@
           {agency.name}
         </h1>
         <p class="mt-1 text-base text-ink-700">
-          {[agency.agency_type, agency.city, agency.county].filter(Boolean).join(" · ")}
-          {#if agency.state}
-            {#if agency.agency_type || agency.city || agency.county}<span class="mx-1">·</span>{/if}<a
+          {[agency.agency_type, agency.city, agency.county].filter(Boolean).join(" · ")}{#if agency.state}{#if agency.agency_type || agency.city || agency.county}{" · "}{/if}<a
               href={localizeHref(`/state/${agency.state.toLowerCase()}`)}
               class="text-ink-700 no-underline hover:underline"
             >{agency.state}</a>
@@ -305,21 +328,17 @@
           <a
             href={localizeHref(`/model/${MODEL_SLUG[model] ?? ''}`)}
             class="rounded px-2.5 py-1 text-sm font-semibold no-underline hover:opacity-85"
-            style="background: {MODEL_COLORS[model] ?? '#e2e8f0'}; color: {MODEL_TEXT_COLORS[model] ?? '#0f172a'};"
+            style={modelChipStyle(model)}
           >
             {MODEL_SHORT[model] ?? model}
           </a>
-        {/each}
-      </div>
-      <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1">
-        {#each agency.models as model}
-          {#if MODEL_SLUG[model]}
-            <a
-              href={localizeHref(`/model/${MODEL_SLUG[model]}`)}
-              class="text-xs font-semibold no-underline hover:underline"
-              style="color: {MODEL_COLORS[model] ?? '#64748b'};"
-            >About the {MODEL_SHORT[model] ?? model} agreement →</a>
-          {/if}
+        {:else}
+          <span
+            class="rounded border border-ink-500 px-2.5 py-1 text-sm text-ink-700"
+            title={m.agency_model_unknown_title()}
+          >
+            {m.agency_model_unknown()}
+          </span>
         {/each}
       </div>
     </div>
@@ -353,7 +372,7 @@
       class="relative h-[45vh] min-h-[280px] max-h-[420px] overflow-hidden rounded-lg border shadow-sm"
       style="border-color: var(--color-paper-200);"
       role="region"
-      aria-label={m.state_map_aria({ state: STATE_NAMES[agency.state] ?? agency.state })}
+      aria-label={agency.lat != null ? m.agency_map_aria({ agency: agency.name }) : m.state_map_aria({ state: STATE_NAMES[agency.state] ?? agency.state })}
     >
       {#key agency.slug}
         <AgencyMap
@@ -362,35 +381,11 @@
           state={agency.state}
           primaryModel={agency.primary_model}
           currentSlug={agency.slug}
+          name={agency.name}
         />
       {/key}
     </div>
   </div>
-
-  <!-- Jurisdiction -->
-  {#if agency.city || agency.county || agency.state}
-    <div class="mt-6 rounded border border-paper-200 bg-paper-100 px-4 py-3">
-      <p class="text-sm font-semibold uppercase tracking-wider text-ink-700">{m.agency_jurisdiction_heading()}</p>
-      <p class="mt-1 font-semibold text-ink-900">
-        {#if agency.city}
-          {agency.city}{#if agency.county || agency.state},{/if}
-        {/if}
-        {#if agency.county && !agency.city}
-          {agency.county}{#if agency.state},{/if}
-        {/if}
-        {#if agency.state}
-          <a
-            href={localizeHref(`/state/${agency.state.toLowerCase()}`)}
-            class="text-ink-900 no-underline hover:underline"
-          >{STATE_NAMES[agency.state] ?? agency.state}</a>
-        {/if}
-        {#if agency.county && agency.city}
-          <span class="ml-1 text-sm font-normal text-ink-700">({agency.county} County)</span>
-        {/if}
-      </p>
-      <p class="mt-1 text-xs italic text-ink-500">{m.agency_jurisdiction_note()}</p>
-    </div>
-  {/if}
 
   <!-- Ended notice (terminated agencies) -->
   {#if agency.terminated_date}
@@ -408,84 +403,36 @@
        data is missing. -->
   {#snippet agreementCard(ag: Agreement)}
     {@const agDate = dateFmt(ag.date_signed ?? ag.date_filename)}
-    <article class="rounded-xl border border-paper-200 bg-paper-100 p-5 sm:p-6">
+    <article>
       <!-- Model + signed date, with a link straight to the agreement PDF. -->
-      <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <div>
-          <h3 class="leading-tight">
-            <span
-              class="inline-block rounded px-2.5 py-1 font-serif text-base font-bold"
-              style="background: {MODEL_COLORS[ag.model ?? ''] ?? '#e2e8f0'}; color: {MODEL_TEXT_COLORS[ag.model ?? ''] ?? '#120e09'};"
-            >{MODEL_SHORT[ag.model ?? ''] ?? ag.model ?? m.agency_agreements_other_model()}</span>
-          </h3>
-          {#if agDate}
-            <p class="mt-0.5 text-sm text-ink-500">{m.agency_agreements_signed({ date: agDate })}</p>
-          {/if}
-        </div>
+      <p class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <span
+          class="inline-block rounded px-2 py-0.5 text-sm font-bold"
+          style={modelChipStyle(ag.model)}
+        >{MODEL_SHORT[ag.model ?? ''] ?? ag.model ?? m.agency_agreements_other_model()}</span>
+        {#if agDate}<span class="text-sm text-ink-500">{m.agency_agreements_signed({ date: agDate })}</span>{/if}
         {#if ag.pdf_url}
-          <a
-            href={ag.pdf_url}
-            target="_blank"
-            rel="noreferrer"
-            class="shrink-0 text-sm font-semibold text-ink-500 no-underline hover:text-ink-900 hover:underline"
-          >{m.agency_moa_view_pdf()}</a>
+          <a href={ag.pdf_url} target="_blank" rel="noreferrer" class="text-sm font-semibold no-underline hover:underline">{m.agency_moa_view_pdf()}</a>
         {/if}
-      </div>
-
-      <!-- Signed by (agency): the local-agency signatory -->
-      {#if ag.lea_signer_name}
-        <div class="mt-4 border-t border-paper-200 pt-4">
-          <p class="text-sm font-semibold text-ink-900">{m.agency_signed_by_party({ party: agency.name })}</p>
-          <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-            <dt class="whitespace-nowrap text-ink-500">{m.agency_contact_name()}</dt>
-            <dd class="min-w-0 font-medium text-ink-900">{ag.lea_signer_name}</dd>
-          </dl>
-        </div>
-      {/if}
-
-      <!-- Signed by (ICE): the ICE signatory + the field office they signed for -->
-      {#if ag.ice_signer_name || ag.ice_field_office}
-        <div class="mt-4 border-t border-paper-200 pt-4">
-          <p class="text-sm font-semibold text-ink-900">{m.agency_signed_by_party({ party: "ICE" })}</p>
-          <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-            {#if ag.ice_signer_name}
-              <dt class="whitespace-nowrap text-ink-500">{m.agency_contact_name()}</dt>
-              <dd class="min-w-0">
-                <span class="font-medium text-ink-900">{ag.ice_signer_name}</span>
-                {#if ag.ice_signer_title}<span class="block text-ink-500">{ag.ice_signer_title}</span>{/if}
-              </dd>
-            {/if}
-            {#if ag.ice_field_office}
-              <dt class="whitespace-nowrap text-ink-500">{m.agency_field_office()}</dt>
-              <dd class="min-w-0 text-ink-700">{ag.ice_field_office}</dd>
-            {/if}
-          </dl>
-        </div>
-      {/if}
-
-      <!-- Public-affairs contact: named in the MOA, distinct from the signatory -->
-      {#if ag.moa_poc_name || ag.moa_poc_address || ag.moa_poc_phone || ag.moa_poc_email}
-        <div class="mt-4 border-t border-paper-200 pt-4">
-          <p class="text-sm font-semibold text-ink-900">{m.agency_agreements_pa_contact()}</p>
-          <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-            {#if ag.moa_poc_name}
-              <dt class="whitespace-nowrap text-ink-500">{m.agency_contact_name()}</dt>
-              <dd class="min-w-0 font-medium text-ink-900">{ag.moa_poc_name}</dd>
-            {/if}
-            {#if ag.moa_poc_address}
-              <dt class="whitespace-nowrap text-ink-500">{m.agency_contact_address()}</dt>
-              <dd class="min-w-0 text-ink-700">{ag.moa_poc_address}</dd>
-            {/if}
-            {#if ag.moa_poc_phone}
-              <dt class="whitespace-nowrap text-ink-500">{m.agency_contact_phone()}</dt>
-              <dd class="min-w-0"><a href="tel:{ag.moa_poc_phone}" class="text-ink-700 hover:underline">{ag.moa_poc_phone}</a></dd>
-            {/if}
-            {#if ag.moa_poc_email}
-              <dt class="whitespace-nowrap text-ink-500">{m.agency_contact_email()}</dt>
-              <dd class="min-w-0"><a href="mailto:{ag.moa_poc_email}" class="break-words text-ink-700 hover:underline">{ag.moa_poc_email}</a></dd>
-            {/if}
-          </dl>
-        </div>
+      </p>
+      {#if ag.lea_signer_name || ag.ice_signer_name || ag.ice_field_office || ag.moa_poc_name || ag.moa_poc_address || ag.moa_poc_phone || ag.moa_poc_email}
+        <ul class="mt-2 list-disc space-y-1 pl-5 text-sm text-ink-700">
+          {#if ag.lea_signer_name}
+            <li><span class="text-ink-500">{m.agency_signed_by_party({ party: agency.name })}:</span> <span class="font-medium text-ink-900">{ag.lea_signer_name}</span></li>
+          {/if}
+          {#if ag.ice_signer_name || ag.ice_field_office}
+            <li>
+              <span class="text-ink-500">{m.agency_signed_by_party({ party: "ICE" })}:</span>
+              {#if ag.ice_signer_name}<span class="font-medium text-ink-900">{ag.ice_signer_name}</span>{ag.ice_signer_title ? `, ${ag.ice_signer_title}` : ""}{/if}{#if ag.ice_field_office}{ag.ice_signer_name ? "; " : ""}{m.agency_field_office()}: {ag.ice_field_office}{/if}
+            </li>
+          {/if}
+          {#if ag.moa_poc_name || ag.moa_poc_address || ag.moa_poc_phone || ag.moa_poc_email}
+            <li>
+              <span class="text-ink-500">{m.agency_agreements_pa_contact()}:</span>
+              {#if ag.moa_poc_name}<span class="font-medium text-ink-900">{ag.moa_poc_name}</span>{/if}{#if ag.moa_poc_address}{ag.moa_poc_name ? ", " : ""}{ag.moa_poc_address}{/if}{#if ag.moa_poc_phone}{ag.moa_poc_name || ag.moa_poc_address ? " · " : ""}<a href="tel:{ag.moa_poc_phone}" class="text-ink-700 hover:underline">{ag.moa_poc_phone}</a>{/if}{#if ag.moa_poc_email}{ag.moa_poc_name || ag.moa_poc_address || ag.moa_poc_phone ? " · " : ""}<a href="mailto:{ag.moa_poc_email}" class="break-words text-ink-700 hover:underline">{ag.moa_poc_email}</a>{/if}
+            </li>
+          {/if}
+        </ul>
       {/if}
     </article>
   {/snippet}
@@ -572,6 +519,89 @@
     {/if}
   </dl>
 
+  <!-- Elections, up here until the November 3 election; dark behind SHOW_ELECTIONS (the loader sends nothing while it is off). -->
+  {#if elections}
+    {#key agency.slug}
+      <AgencyElections
+        {elections}
+        agencyName={agency.name}
+        agencySlug={agency.slug}
+        state={agency.state}
+        stateName={STATE_NAMES[agency.state] ?? agency.state}
+        county={agency.county ?? null}
+        municipal={agency.agency_type === "Municipality"}
+        pageUrl={canonicalUrl}
+      />
+    {/key}
+  {/if}
+
+  {#if detainerStats}
+    {@const span = spanWindow(detainerSpan, ddpDateFmt)}
+    {@const topCountries = Object.entries(detainerStats.by_country).sort((a, b) => b[1] - a[1]).slice(0, 8)}
+    <section class="mt-10">
+      <h2 class="font-serif text-xl font-bold text-ink-900">{m.agency_detainers_heading()}</h2>
+      <p class="mt-2 text-ink-700">
+        <Gloss text={m.agency_detainers_intro()} {seen} />
+      </p>
+      <p class="mt-1 text-sm text-ink-500">
+        {m.agency_detainers_source_dek()}
+        <a
+          href="https://deportationdata.org"
+          target="_blank"
+          rel="noreferrer"
+          title={m.agency_detainers_source_title()}
+          class="font-semibold no-underline hover:underline"
+        >{m.agency_detainers_source_short()}</a>.
+      </p>
+
+      <p class="mt-5 font-serif text-3xl font-bold text-ink-900">
+        {intFmt.format(detainerStats.total)}
+        <span class="text-base font-normal text-ink-500">{detainerStats.total === 1 ? m.agency_detainers_total_label_one() : m.agency_detainers_total_label_other()}</span>
+      </p>
+      <p class="text-xs text-ink-500">{m.agency_detainers_since(span)} {m.ddp_counting_rule()}</p>
+
+      <div class="mt-5">
+        <p class="text-xs font-semibold uppercase tracking-wider text-ink-500">{m.ddp_by_month_heading()}</p>
+        <div class="mt-2">
+          <MonthlyBars byMonth={detainerStats.by_month} color={MODEL_COLORS["Task Force Model"]} label={m.agency_detainers_month_aria({ agency: agency.name })} span={detainerSpan} />
+        </div>
+        <p class="mt-1 text-xs text-ink-500">{m.ddp_complete_months_note(fullMonthsWindow(detainerSpan))}</p>
+      </div>
+
+      <!-- Outcome breakdown -->
+      <div class="mt-5 flex flex-wrap gap-x-4 gap-y-1.5 text-sm">
+        {#if detainerStats.by_outcome.booked}
+          <span class="text-ink-700"><span class="font-semibold text-ink-900">{intFmt.format(detainerStats.by_outcome.booked)}</span> {m.agency_detainers_outcome_booked()}</span>
+        {/if}
+        {#if detainerStats.by_outcome.released}
+          <span class="text-ink-700"><span class="font-semibold text-ink-900">{intFmt.format(detainerStats.by_outcome.released)}</span> {m.agency_detainers_outcome_released()}</span>
+        {/if}
+        {#if detainerStats.by_outcome.declined_by_agency}
+          <span class="text-ink-700"><span class="font-semibold text-ink-900">{intFmt.format(detainerStats.by_outcome.declined_by_agency)}</span> {m.agency_detainers_outcome_declined()}</span>
+        {/if}
+        {#if detainerStats.by_outcome.pending}
+          <span class="text-ink-500"><span class="font-semibold">{intFmt.format(detainerStats.by_outcome.pending)}</span> {m.agency_detainers_outcome_pending()}</span>
+        {/if}
+      </div>
+
+      <!-- Top countries of origin -->
+      {#if topCountries.length > 0}
+        <div class="mt-5">
+          <p class="text-xs font-semibold uppercase tracking-wider text-ink-500">{m.agency_detainers_countries_heading()}</p>
+          <div class="mt-2 flex flex-wrap gap-1.5">
+            {#each topCountries as [country, count]}
+              <span class="rounded bg-paper-100 px-2.5 py-1 text-xs font-medium text-ink-700">
+                {country} <span class="text-ink-500">{intFmt.format(count)}</span>
+              </span>
+            {/each}
+          </div>
+        </div>
+      {/if}
+
+      <p class="mt-4 text-xs italic leading-relaxed text-ink-500">{m.agency_detainers_disclaimer()}</p>
+    </section>
+  {/if}
+
   <!-- Agreement intro (multi-agreement view only: it sits above the per-model
        cards. The single-agreement view renders its own heading + card below). -->
   {#if showAgreements && agency.moa_url}
@@ -602,7 +632,7 @@
           <Gloss text={m.agency_moa_body({ agency_name: agency.name })} {seen} />
         </p>
       {/if}
-      <div class="mt-5">
+      <div class="mt-4">
         {@render agreementCard(singleAgreement)}
       </div>
       <p class="mt-3 text-xs italic text-ink-500">{m.agency_pa_contact_note()}</p>
@@ -624,7 +654,7 @@
       </div>
       <p class="mt-1 text-sm text-ink-500">{m.agency_agreements_caption()}</p>
 
-      <div class="mt-5 space-y-4">
+      <div class="mt-4 space-y-5">
         {#each agency.agreements as ag}
           {@render agreementCard(ag)}
         {/each}
@@ -778,5 +808,42 @@
       </li>
     </ul>
   </section>
+
+  <!-- 287(g) Encounter Reports — a separate section from "Dive deeper" on
+       purpose: MuckRock above is about REQUESTING records; this is ICE's
+       own already-published narrative content, a different kind of source
+       entirely, and conflating the two would misrepresent this as
+       independently obtained. -->
+  {#if SHOW_SUCCESS_STORIES && successStories.length > 0}
+    <section class="mt-10">
+      <h2 class="font-serif text-xl font-bold text-ink-900">{m.agency_stories_heading()}</h2>
+      <p class="mt-2 text-ink-700"><Gloss text={m.agency_stories_intro()} {seen} /></p>
+      <p class="mt-2 text-xs italic leading-relaxed text-ink-500">{m.agency_stories_disclaimer()}</p>
+
+      <ul class="mt-5 space-y-3">
+        {#each successStories as story (story.id)}
+          <li class="overflow-hidden rounded-lg border border-paper-200 shadow-sm">
+            <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 bg-paper-100 px-4 py-2">
+              <p class="font-sans text-xs font-bold uppercase tracking-widest text-ink-700">
+                {story.date_encountered ? dateFmt(story.date_encountered) : m.agency_stories_date_unknown()}
+              </p>
+              {#if storyModelLabel(story.model_type)}
+                <p class="text-xs text-ink-500">{storyModelLabel(story.model_type)}</p>
+              {/if}
+            </div>
+            <div class="bg-paper-50 px-4 py-3">
+              <p class="text-sm leading-relaxed text-ink-900">{story.raw_text}</p>
+              <p class="mt-2 text-xs text-ink-500">
+                {m.agency_stories_source_label({
+                  period: story.source_period,
+                  page: story.page_number ?? "—",
+                })}
+              </p>
+            </div>
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {/if}
 
 </main>

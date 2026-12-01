@@ -8,10 +8,12 @@
 //                                methodology, merged onto the same page)
 //   static/og/model/{slug}.png  per-program-model (jail, taskforce, wso)
 //   static/og/agency/{slug}.png per-agency (name + city/state + model accent)
+//   static/og/interstates.png   the interstates map, drawn from static/data/dist/interstates.json with
+//                                its headline share (no map snapshot; --only=interstates)
 //
 // Pipeline:
 //   playwright   → snapshot live homepage map element to PNG (once)
-//   sharp        → resize + apply dark gradient → shared background
+//   sharp        → resize + fade into paper → shared background
 //   satori       → render per-template text overlay (Bitter + Inter)
 //   resvg        → SVG → transparent PNG
 //   sharp        → composite text PNG over the shared background
@@ -21,6 +23,7 @@
 //   pnpm bake:og --skip-snapshot          # reuse existing static/og-bg-map.png
 //   pnpm bake:og --only=home              # bake just one template group
 //   pnpm bake:og --only=agencies
+//   pnpm bake:og --only=interstates      # just the interstates card (no snapshot)
 //   pnpm bake:og --slug=lancaster-county-sheriffs-office-ne   # one agency
 //   pnpm bake:og --limit=20               # cap agency count (for iteration)
 //   pnpm bake:og --url=https://...        # custom snapshot source URL
@@ -69,7 +72,7 @@ const argValue = (flag) => {
 };
 const URL = argValue("--url") ?? "https://287g.recoveredfactory.net/en";
 const SKIP_SNAPSHOT = args.includes("--skip-snapshot");
-const ONLY = argValue("--only"); // home | pages | models | agencies
+const ONLY = argValue("--only"); // home | pages | models | agencies | interstates
 const SLUG_FILTER = argValue("--slug");
 const LIMIT = Number(argValue("--limit"));
 
@@ -187,65 +190,63 @@ const exists = async (p) => {
   }
 };
 
-let mapPngBuf;
-if (SKIP_SNAPSHOT && (await exists(SNAP_PATH))) {
-  console.log(`[snap] --skip-snapshot: reusing ${SNAP_PATH}`);
-  mapPngBuf = await readFile(SNAP_PATH);
-} else {
-  mapPngBuf = await snapshotMap();
+// The interstates card draws its own map, so baking only it skips the snapshot.
+const PAPER = "#FDFDFD";
+async function buildMapBg() {
+  let mapPngBuf;
+  if (SKIP_SNAPSHOT && (await exists(SNAP_PATH))) {
+    console.log(`[snap] --skip-snapshot: reusing ${SNAP_PATH}`);
+    mapPngBuf = await readFile(SNAP_PATH);
+  } else {
+    mapPngBuf = await snapshotMap();
+  }
+
+  // ---------- shared background ----------
+
+  console.log(`[bg] building shared background…`);
+  const tBg = Date.now();
+
+  // The map shows clean in the upper part of the card, then fades into the
+  // site's paper so the ink type lands on a near-solid page (#360).
+  const gradientSvg = Buffer.from(`
+  <svg xmlns="http://www.w3.org/2000/svg" width="${SIZE.width}" height="${SIZE.height}">
+    <defs>
+      <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%"   stop-color="${PAPER}" stop-opacity="0" />
+        <stop offset="30%"  stop-color="${PAPER}" stop-opacity="0.05" />
+        <stop offset="46%"  stop-color="${PAPER}" stop-opacity="0.6" />
+        <stop offset="60%"  stop-color="${PAPER}" stop-opacity="0.92" />
+        <stop offset="100%" stop-color="${PAPER}" stop-opacity="0.97" />
+      </linearGradient>
+    </defs>
+    <rect width="100%" height="100%" fill="url(#g)" />
+  </svg>
+  `);
+
+  const trimmed = await sharp(mapPngBuf)
+    .metadata()
+    .then(({ width, height }) =>
+      sharp(mapPngBuf)
+        .extract({
+          left: 80,
+          top: 40,
+          width: width - 160,
+          height: height - 80,
+        })
+        .toBuffer(),
+    );
+
+  // A saturation bump keeps the dots, which are the data, visible once a
+  // messaging app shrinks the card to a thumbnail.
+  return sharp(trimmed)
+    .modulate({ saturation: 1.35 })
+    .resize(SIZE.width, SIZE.height, { fit: "cover", position: "center" })
+    .composite([{ input: gradientSvg, top: 0, left: 0 }])
+    .png()
+    .toBuffer()
+    .finally(() => console.log(`[bg]   ${Date.now() - tBg}ms`));
 }
-
-// ---------- shared background ----------
-
-console.log(`[bg] building shared background…`);
-const tBg = Date.now();
-
-// Top stops are kept light so the lifted map (below) shows through cleanly in
-// the upper ~half of the card; from 50% down the wash crushes to near-opaque
-// so the title still lands on solid dark and stays legible.
-const gradientSvg = Buffer.from(`
-<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE.width}" height="${SIZE.height}">
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%"   stop-color="#05080c" stop-opacity="0.10" />
-      <stop offset="28%"  stop-color="#05080c" stop-opacity="0.22" />
-      <stop offset="50%"  stop-color="#05080c" stop-opacity="0.70" />
-      <stop offset="70%"  stop-color="#05080c" stop-opacity="0.93" />
-      <stop offset="100%" stop-color="#05080c" stop-opacity="0.98" />
-    </linearGradient>
-  </defs>
-  <rect width="100%" height="100%" fill="url(#g)" />
-</svg>
-`);
-
-const trimmed = await sharp(mapPngBuf)
-  .metadata()
-  .then(({ width, height }) =>
-    sharp(mapPngBuf)
-      .extract({
-        left: 80,
-        top: 40,
-        width: width - 160,
-        height: height - 80,
-      })
-      .toBuffer(),
-  );
-
-// Lift the map before compositing. The source map is a very dark theme, so
-// over the (now lighter) top of the gradient it would otherwise collapse into
-// the near-black fill. A contrast stretch raises the landmass to a readable
-// slate and a saturation bump makes the data dots glow — the dots are the
-// data, so we want them to carry color. (Treatment "D" from the contrast
-// review; see git history.)
-const mapBg = await sharp(trimmed)
-  .linear(1.7, -8)
-  .modulate({ saturation: 1.5 })
-  .resize(SIZE.width, SIZE.height, { fit: "cover", position: "center" })
-  .composite([{ input: gradientSvg, top: 0, left: 0 }])
-  .png()
-  .toBuffer();
-
-console.log(`[bg]   ${Date.now() - tBg}ms`);
+const mapBg = ONLY === "interstates" ? null : await buildMapBg();
 
 // ---------- fonts ----------
 
@@ -287,11 +288,16 @@ const titleSize = (s) => {
 
 // Every card carries the "287(g) Watch" eyebrow as the constant brand
 // signal. Title is the page/agency name; optional subtitle (model name on
-// agency cards, with model-colored text) and meta (location/date) sit
-// underneath. The bottom of the card has the dark gradient wash that
-// the type lands on.
+// agency cards, in the model's dark tint) and meta (location/date) sit
+// underneath, on the paper wash at the bottom of the card. The site has no
+// brand accent color, so the eyebrow is ink.
 const BRAND = "287(g) Watch";
-const BRAND_PINK = "#BE6079";
+const INK_900 = "#191D21";
+const INK_700 = "#393F46";
+const INK_500 = "#5A6068";
+// A paper halo lifts the type off the map lines where long titles reach up
+// into the map.
+const HALO = `0 0 14px ${PAPER}, 0 0 4px ${PAPER}`;
 
 const cardHtml = ({ title, subtitle, subtitleAccent, subtitleSize, meta }) => `
 <div style="
@@ -316,9 +322,9 @@ const cardHtml = ({ title, subtitle, subtitleAccent, subtitleSize, meta }) => `
       font-weight: 600;
       letter-spacing: 0.22em;
       text-transform: uppercase;
-      color: ${BRAND_PINK};
+      color: ${INK_500};
       margin-bottom: 22px;
-      text-shadow: 0 1px 4px rgba(0,0,0,0.7);
+      text-shadow: ${HALO};
     ">
       ${escapeHtml(BRAND)}
     </div>
@@ -327,9 +333,9 @@ const cardHtml = ({ title, subtitle, subtitleAccent, subtitleSize, meta }) => `
       font-size: ${titleSize(title)}px;
       font-weight: 700;
       line-height: 1.08;
-      color: #ffffff;
+      color: ${INK_900};
       letter-spacing: -0.005em;
-      text-shadow: 0 2px 10px rgba(0,0,0,0.85), 0 1px 3px rgba(0,0,0,0.9);
+      text-shadow: ${HALO};
     ">
       ${escapeHtml(title)}
     </div>
@@ -341,9 +347,9 @@ const cardHtml = ({ title, subtitle, subtitleAccent, subtitleSize, meta }) => `
       font-size: ${subtitleSize ?? 34}px;
       font-weight: 600;
       line-height: 1.35;
-      color: ${subtitleAccent ?? "rgba(255,255,255,0.82)"};
+      color: ${subtitleAccent ?? INK_700};
       margin-top: 18px;
-      text-shadow: 0 1px 6px rgba(0,0,0,0.8);
+      text-shadow: ${HALO};
     ">
       ${escapeHtml(subtitle)}
     </div>`
@@ -358,9 +364,9 @@ const cardHtml = ({ title, subtitle, subtitleAccent, subtitleSize, meta }) => `
       font-weight: 400;
       letter-spacing: 0.04em;
       line-height: 1.3;
-      color: rgba(255,255,255,0.72);
+      color: ${INK_500};
       margin-top: 14px;
-      text-shadow: 0 1px 4px rgba(0,0,0,0.75);
+      text-shadow: ${HALO};
     ">
       ${escapeHtml(meta)}
     </div>`
@@ -390,12 +396,14 @@ async function bakeCard(outPath, fields) {
 
 // ---------- model metadata ----------
 
-// KEEP IN SYNC WITH packages/web/src/lib/colors.ts (MODEL_COLORS) — Satori
-// bake scripts can't import the .ts file directly, so this is a duplicate.
-const MODEL_COLORS = {
-  "Jail Enforcement Model": "#C87899",
-  "Task Force Model": "#59A7E6",
-  "Warrant Service Officer": "#70A263",
+// KEEP IN SYNC WITH packages/web/src/lib/colors.ts (MODEL_DARK_COLORS) —
+// Satori bake scripts can't import the .ts file directly, so this is a
+// duplicate. The dark tints, because the model colors are too light for text
+// on paper.
+const MODEL_DARK_COLORS = {
+  "Jail Enforcement Model": "#6B1F33",
+  "Task Force Model": "#1A4A7A",
+  "Warrant Service Officer": "#2F4A22",
 };
 const MODEL_SLUG = {
   "Jail Enforcement Model": "jail",
@@ -491,7 +499,7 @@ async function bakeModels(locale) {
       title: `${MODEL_SHORT[model]} Model`,
       subtitle: STR[locale].modelDef[model],
       subtitleSize: 38,
-      subtitleAccent: MODEL_COLORS[model],
+      subtitleAccent: MODEL_DARK_COLORS[model],
     });
     console.log(`✓ ${locale}/model/${slug}.png`);
   }
@@ -534,7 +542,7 @@ async function bakeAgencies(locale) {
       const subtitle = model
         ? `${MODEL_SHORT[model] ?? model} Model`
         : null;
-      const subtitleAccent = MODEL_COLORS[model];
+      const subtitleAccent = MODEL_DARK_COLORS[model];
 
       // Meta line: "Place · Signed Feb 2025" — plus any additional models
       // beyond the primary, e.g. "· Also Task Force".
@@ -573,6 +581,76 @@ async function bakeAgencies(locale) {
   console.log(`${SHARD_N ? "" : "\n"}✓ ${tag} ${agencies.length} cards in ${elapsed.toFixed(1)}s`);
 }
 
+// ---------- interstates ----------
+
+// The interstates explorer's card: every interstate in the lower 48, colored by
+// how many agencies with a Task Force agreement have jurisdiction (the page's
+// ramp), and the share as of the data's date. Drawn from static/data/dist/interstates.json
+// through the page's own model, so the number on the card is the number on the
+// page. The data refresh rebakes it with every other card.
+// KEEP IN SYNC WITH packages/web/src/lib/interstates/colors.ts.
+const IX_RAMP = ["#59A7E6", "#2E70B8", "#173F6B"];
+const IX_NONE = "#AEB5BD";
+const IX_LAND = "#E6E9ED";
+const IX_STR = {
+  en: { lines: ["of interstate miles", "with 287(g) arrest powers on patrol"], tag: "en-US" },
+  es: { lines: ["de las millas interestatales", "con poderes de arresto 287(g) en patrullaje"], tag: "es-MX" },
+};
+let ixMap = null;
+async function interstatesMap() {
+  if (ixMap) return ixMap;
+  // Node 22.18+ runs the page's TypeScript model as is.
+  const M = await import("../src/lib/interstates/model.ts");
+  const { geoAlbers, geoPath } = await import("d3-geo");
+  const { feature } = await import("topojson-client");
+  // Built by the pipeline on every site build (#404).
+  const md = M.decode(JSON.parse(await readFile(path.join(STATIC_DIR, "data", "dist", "interstates.json"), "utf8")));
+  const topo = JSON.parse(await readFile(require.resolve("us-atlas/states-10m.json"), "utf8"));
+  const OFF48 = new Set(["02", "15", "60", "66", "69", "72", "78"]);
+  const states = {
+    type: "FeatureCollection",
+    features: feature(topo, topo.objects.states).features.filter((f) => !OFF48.has(String(f.id))),
+  };
+  const proj = geoAlbers().fitExtent([[236, 18], [1182, 612]], states);
+  const p = geoPath(proj);
+  const bits = M.segBits(md, md.now, "tf", { p: true, c: true, t: true });
+  const line = (s) => p({ type: "LineString", coordinates: s.coords });
+  const byCount = [[], [], [], []];
+  for (const s of md.segs) byCount[Math.min(3, M.layerCount(bits[s.i]))].push(line(s));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE.width}" height="${SIZE.height}">
+  <rect width="100%" height="100%" fill="#FFFFFF"/>
+  <path d="${p(states)}" fill="${IX_LAND}" stroke="#FFFFFF" stroke-width="1.2" stroke-linejoin="round"/>
+  <path d="${byCount[0].join("")}" fill="none" stroke="${IX_NONE}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  ${[1, 2, 3].map((k) => `<path d="${byCount[k].join("")}" fill="none" stroke="${IX_RAMP[k - 1]}" stroke-width="${2.2 + 1.2 * k}" stroke-linecap="round" stroke-linejoin="round"/>`).join("\n  ")}
+</svg>`;
+  const png = new Resvg(svg, { fitTo: { mode: "width", value: SIZE.width } }).render().asPng();
+  ixMap = { png, summary: M.summarize(md) };
+  return ixMap;
+}
+
+async function bakeInterstates(locale) {
+  const { png, summary } = await interstatesMap();
+  const t = IX_STR[locale];
+  const pct = new Intl.NumberFormat(t.tag, { style: "percent", maximumFractionDigits: 0 }).format(summary.share / 100);
+  const halo = `0 0 10px #FFFFFF, 0 0 4px #FFFFFF`;
+  const html = `
+<div style="display: flex; width: ${SIZE.width}px; height: ${SIZE.height}px; align-items: flex-end; padding: 0 0 92px 44px;">
+  <div style="display: flex; flex-direction: column;">
+    <div style="font-family: 'Inter'; font-size: 132px; font-weight: 800; line-height: 1; letter-spacing: -0.02em; color: ${IX_RAMP[1]}; text-shadow: ${halo};">${escapeHtml(pct)}</div>
+    ${t.lines.map((l) => `<div style="font-family: 'Inter'; font-size: 25px; font-weight: 600; line-height: 1.35; color: ${INK_500}; text-shadow: ${halo};">${escapeHtml(l)}</div>`).join("")}
+  </div>
+</div>`;
+  const inter800 = await readFile(require.resolve("@fontsource/inter/files/inter-latin-800-normal.woff"));
+  const svg = await satori(htmlToVnode(html), {
+    ...SIZE,
+    fonts: [...FONTS, { name: "Inter", data: inter800, weight: 800, style: "normal" }],
+  });
+  const text = new Resvg(svg, { fitTo: { mode: "width", value: SIZE.width }, background: "rgba(0,0,0,0)" }).render().asPng();
+  const out = path.join(OG_DIR, locale, "interstates.png");
+  await writeFile(out, await sharp(png).composite([{ input: text, top: 0, left: 0 }]).png().toBuffer());
+  console.log(`✓ ${locale}/interstates.png (${pct}, as of ${summary.asOf})`);
+}
+
 // ---------- run ----------
 
 // Child shard: just bake this process's slice of the agencies (both locales),
@@ -588,6 +666,7 @@ for (const locale of LOCALES) {
   if (!ONLY || ONLY === "home") await bakeHome(locale);
   if (!ONLY || ONLY === "pages") await bakePages(locale);
   if (!ONLY || ONLY === "models") await bakeModels(locale);
+  if (!ONLY || ONLY === "interstates") await bakeInterstates(locale);
 }
 
 // Agencies — the heavy loop. Fan out across WORKERS child processes so the

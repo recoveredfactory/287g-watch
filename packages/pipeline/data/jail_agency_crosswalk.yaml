@@ -1,0 +1,609 @@
+# Which agency runs each jail that ICE names on a 287(g) detainer.
+#
+# DDP detainers name a facility, never the arresting agency (see docs/AGENCY_MATCHING.md),
+# so the only agency-level claim we can support is "detainers sent to the jail this agency
+# runs". Names are too different to match by machine (DUVAL/JACKSONVILLE JAIL runs under
+# Jacksonville Sheriff's Office), so this table is reviewed by hand.
+#
+# build-detainer-stats.ts uses an entry only when `confirmed: true`. Review each row against
+# the facility and the agency (the sheriff's own site or the roster), then flip the flag.
+# `rows` is the facility's 287(g) detainer count and `evidence` is how the proposal was made.
+#
+# Some county jails are run by a corrections department, not the sheriff: Orange, Osceola and
+# Volusia (FL) and Miami-Dade all have both in the roster, so those jails point at the
+# corrections agency.
+#
+# Facilities with no proposal (federal facilities, regional jails, ambiguous counties):
+#   146 FL KROME NORTH SPC [KRO]
+#   90 SC HORRY COUNTY POLICE DEPARTMENT [HORPDSC] ambiguous: Horry County Sheriff's Office
+#   70 TX TRAVIS COUNTY JAIL [TRAVITX]
+#   34 UT DAVIS CO. JAIL [DAVISUT]
+#   24 OK LEXINGTON A&R [OKLEXAR]
+#   20 LA EAST BATON ROUGE JAIL [EBATOLA]
+#   18 CA TULARE COUNTY JAIL [TULARCA]
+#   17 OK OKLAHOMA COUNTY JAIL [OKCOJOK]
+#   16 OK COMANCHE COUNTY, LAWTON, [COMANOK]
+#   15 NJ JERSEY CITY POLICE DEPT [JRCPDNJ]
+#   13 OK DIAMONDBACK CORR FACILITY [OKDBACK]
+#   12 GA DEKALB COUNTY JAIL [DEKABGA]
+#   12 GA CHEROKEE CO JAIL GA [CHEROGA]
+#   11 ?? OTHER-OTHER FACILITY [OTHER]
+#   11 TX GILLISPIE CTY JAIL [GILLITX]
+#   11 TX US MARSHAL, LUBBOCK, NDTX [USMLBTX]
+#   10 GA ATLANTA PRETRIAL DETN CTR [ATLANGA]
+#   10 GA WALTON COUNTY JAIL [WALTNGA]
+
+- code: COLLIFL
+  facility: COLLIER COUNTY SHERIFF
+  state: FL
+  agency: collier-county-sheriffs-office-fl
+  confirmed: false
+  rows: 3320
+  evidence: name matcher and county link agree
+- code: DUVALFL
+  facility: DUVAL/JACKSONVILLE JAIL
+  state: FL
+  agency: jacksonville-sheriffs-office-fl
+  confirmed: false
+  rows: 2286
+  evidence: "consolidated city-county: Jacksonville Sheriff's Office runs the Duval jail"
+- code: TULCOOK
+  facility: TULSA COUNTY JAIL
+  state: OK
+  agency: tulsa-county-sheriffs-office-ok
+  confirmed: false
+  rows: 2284
+  evidence: name matcher and county link agree
+- code: AZSPALH
+  facility: ASPC ALHAMBRA
+  state: AZ
+  agency: arizona-department-of-corrections-az
+  confirmed: false
+  rows: 1445
+  evidence: "state prison: run by the state department of corrections"
+- code: GADCATL
+  facility: GEORGIA DEPT OF CORRECTIO
+  state: GA
+  agency: georgia-department-of-corrections-ga
+  confirmed: false
+  rows: 1326
+  evidence: name matcher only
+- code: BENTOAR
+  facility: BENTON COUNTY DETENTION CENTER
+  state: AR
+  agency: benton-county-sheriffs-office-ar
+  confirmed: false
+  rows: 1157
+  evidence: name matcher and county link agree
+- code: HORRYSC
+  facility: HORRY COUNTY-J RUBEN LONG DET CEN
+  state: SC
+  agency: horry-county-sheriffs-office-sc
+  confirmed: false
+  rows: 1041
+  evidence: county link only (name matcher found nothing)
+- code: MONTGTX
+  facility: MONTGOMERY COUNTY JAIL
+  state: TX
+  agency: montgomery-county-sheriffs-office-tx
+  confirmed: false
+  rows: 973
+  evidence: name matcher and county link agree
+- code: WHITFGA
+  facility: WHITFIELD COUNTY JAIL
+  state: GA
+  agency: whitfield-county-sheriffs-office-ga
+  confirmed: false
+  rows: 847
+  evidence: name matcher and county link agree
+- code: GASTNNC
+  facility: GASTON COUNTY JAIL
+  state: NC
+  agency: gaston-county-sheriffs-office-nc
+  confirmed: false
+  rows: 634
+  evidence: name matcher and county link agree
+- code: CBRRSNC
+  facility: Cabarrus County Jail
+  state: NC
+  agency: cabarrus-county-sheriffs-office-nc
+  confirmed: false
+  rows: 573
+  evidence: name matcher and county link agree
+- code: YORCOSC
+  facility: YORK COUNTY DETENTION CENTER
+  state: SC
+  agency: york-county-sheriffs-office-sc
+  confirmed: false
+  rows: 456
+  evidence: name matcher and county link agree
+- code: TARRATX
+  facility: TARRANT COUNTY JAIL
+  state: TX
+  agency: tarrant-county-sheriffs-office-tx
+  confirmed: false
+  rows: 339
+  evidence: name matcher and county link agree
+- code: HENDENC
+  facility: HENDERSON COUNTY DET. FAC.
+  state: NC
+  agency: henderson-county-sheriffs-office-nc
+  confirmed: false
+  rows: 327
+  evidence: county link only (name matcher found nothing)
+- code: MASOBAR
+  facility: SOUSA-BARANOWSKI CORR. CENTER
+  state: MA
+  agency: massachusetts-department-of-corrections-ma
+  confirmed: false
+  rows: 323
+  evidence: "state prison: run by the state department of corrections"
+- code: FREDEMD
+  facility: FREDERICK COUNTY DET. CEN
+  state: MD
+  agency: frederick-county-sheriffs-office-md
+  confirmed: false
+  rows: 319
+  evidence: name matcher and county link agree
+- code: CLAYCFL
+  facility: CLAY COUNTY JAIL
+  state: FL
+  agency: clay-county-sheriffs-office-fl
+  confirmed: false
+  rows: 276
+  evidence: name matcher and county link agree
+- code: YAVCVAZ
+  facility: YAVAPAI COUNTY DETENTION CENTER
+  state: AZ
+  agency: yavapai-county-sheriffs-office-az
+  confirmed: false
+  rows: 256
+  evidence: name matcher and county link agree
+- code: LEECOFL
+  facility: LEE COUNTY JAIL
+  state: FL
+  agency: lee-county-sheriffs-office-fl
+  confirmed: false
+  rows: 225
+  evidence: name matcher and county link agree
+- code: FLOYDGA
+  facility: FLOYD COUNTY JAIL
+  state: GA
+  agency: floyd-county-sheriffs-office-ga
+  confirmed: false
+  rows: 215
+  evidence: name matcher and county link agree
+- code: BUTLEOH
+  facility: BUTLER COUNTY JAIL
+  state: OH
+  agency: butler-county-sheriffs-office-oh
+  confirmed: false
+  rows: 213
+  evidence: name matcher and county link agree
+- code: GALVETX
+  facility: GALVESTON COUNTY SHERIFF
+  state: TX
+  agency: galveston-county-sheriffs-office-tx
+  confirmed: false
+  rows: 185
+  evidence: name matcher and county link agree
+- code: LEXINSC
+  facility: LEXINGTON COUNTY JAIL
+  state: SC
+  agency: lexington-county-sheriffs-department-sc
+  confirmed: false
+  rows: 167
+  evidence: name matcher and county link agree
+- code: BASCOTX
+  facility: BASTROP COUNTY JAIL
+  state: TX
+  agency: bastrop-county-sheriffs-office-tx
+  confirmed: false
+  rows: 163
+  evidence: name matcher and county link agree
+- code: HALLCGA
+  facility: HALL COUNTY JAIL
+  state: GA
+  agency: hall-county-sheriffs-office-ga
+  confirmed: false
+  rows: 119
+  evidence: name matcher and county link agree
+- code: PUTNMTN
+  facility: PUTNAM COUNTY SHERIFF
+  state: TN
+  agency: putnam-county-sheriffs-office-tn
+  confirmed: false
+  rows: 102
+  evidence: name matcher and county link agree
+- code: NUECETX
+  facility: NUECES COUNTY JAIL
+  state: TX
+  agency: nueces-county-sheriffs-office-tx
+  confirmed: false
+  rows: 96
+  evidence: name matcher and county link agree
+- code: SMITHTX
+  facility: SMITH COUNTY JAIL
+  state: TX
+  agency: smith-county-sheriffs-office-tx
+  confirmed: false
+  rows: 82
+  evidence: county link only (name matcher found nothing)
+- code: GAD&CSP
+  facility: GEORGIA DIAG & CLASS STATE PRISON
+  state: GA
+  agency: georgia-department-of-corrections-ga
+  confirmed: false
+  rows: 72
+  evidence: "state prison: run by the state department of corrections"
+- code: SEQUOOK
+  facility: SEQUOYAH COUNTY SHERIFF/JAIL
+  state: OK
+  agency: sequoyah-county-sheriffs-office-ok
+  confirmed: false
+  rows: 71
+  evidence: name matcher and county link agree
+- code: HAMILTN
+  facility: HAMILTON CO. JAIL (TENN)
+  state: TN
+  agency: hamilton-county-sheriffs-office-tn
+  confirmed: false
+  rows: 70
+  evidence: county link only (name matcher found nothing)
+- code: HERNAFL
+  facility: HERNANDO COUNTY JAIL
+  state: FL
+  agency: hernando-county-sheriffs-office-fl
+  confirmed: false
+  rows: 60
+  evidence: name matcher and county link agree
+- code: FLDCTAL
+  facility: FL DEPT OF CORRECTIONS
+  state: FL
+  agency: florida-department-of-corrections-fl
+  confirmed: false
+  rows: 59
+  evidence: "state prison: run by the state department of corrections"
+- code: AZSPPER
+  facility: PERRYVILLE STATE PRISON
+  state: AZ
+  agency: arizona-department-of-corrections-az
+  confirmed: false
+  rows: 57
+  evidence: "state prison: run by the state department of corrections"
+- code: BLAINOK
+  facility: BLAINE COUNTY JAIL
+  state: OK
+  agency: blaine-county-sheriffs-office-ok
+  confirmed: false
+  rows: 48
+  evidence: name matcher and county link agree
+- code: CALDWTX
+  facility: CALDWELL COUNTY JAIL
+  state: TX
+  agency: caldwell-county-sheriffs-office-tx
+  confirmed: false
+  rows: 48
+  evidence: name matcher and county link agree
+- code: POTTRTX
+  facility: POTTER COUNTY JAIL
+  state: TX
+  agency: potter-county-sheriffs-office-tx
+  confirmed: false
+  rows: 44
+  evidence: name matcher and county link agree
+- code: TNBLDSO
+  facility: BLEDSOE CORRECTIONAL FACILITY
+  state: TN
+  agency: tennessee-department-of-corrections-tn
+  confirmed: false
+  rows: 43
+  evidence: "state prison: run by the state department of corrections"
+- code: STJONFL
+  facility: ST. JOHN'S COUNTY JAIL
+  state: FL
+  agency: st-johns-county-sheriffs-office-fl
+  confirmed: false
+  rows: 41
+  evidence: name matcher only
+- code: PINALAZ
+  facility: PINAL COUNTY JAIL
+  state: AZ
+  agency: pinal-county-sheriffs-office-az
+  confirmed: false
+  rows: 40
+  evidence: name matcher and county link agree
+- code: MANCCIG
+  facility: NCCI GARDNER
+  state: MA
+  agency: massachusetts-department-of-corrections-ma
+  confirmed: false
+  rows: 38
+  evidence: "state prison: run by the state department of corrections"
+- code: CANADOK
+  facility: CANADIAN COUNTY, EL RENO,
+  state: OK
+  agency: canadian-county-sheriffs-office-ok
+  confirmed: false
+  rows: 37
+  evidence: county link only (name matcher found nothing)
+- code: HARFOMD
+  facility: HARFORD COUNTY DETENTION
+  state: MD
+  agency: harford-county-sheriffs-office-md
+  confirmed: false
+  rows: 37
+  evidence: name matcher and county link agree
+- code: RUSCOTX
+  facility: RUSK COUNTY JAIL
+  state: TX
+  agency: rusk-county-sheriffs-office-tx
+  confirmed: false
+  rows: 37
+  evidence: name matcher and county link agree
+- code: LAMPATX
+  facility: LAMPASAS COUNTY JAIL
+  state: TX
+  agency: lampasas-county-sheriffs-office-tx
+  confirmed: false
+  rows: 36
+  evidence: name matcher and county link agree
+- code: FANINTX
+  facility: FANNIN COUNTY JAIL
+  state: TX
+  agency: fannin-county-sheriffs-office-tx
+  confirmed: false
+  rows: 35
+  evidence: name matcher and county link agree
+- code: YAVAPAZ
+  facility: YAVAPAI COUNTY JAIL
+  state: AZ
+  agency: yavapai-county-sheriffs-office-az
+  confirmed: false
+  rows: 34
+  evidence: name matcher and county link agree
+- code: BOSSRLA
+  facility: BOSSIER PARISH COR. CENTER
+  state: LA
+  agency: bossier-parish-sheriffs-office-la
+  confirmed: false
+  rows: 34
+  evidence: county link only (name matcher found nothing)
+- code: MACINOR
+  facility: MCI NORFOLK
+  state: MA
+  agency: massachusetts-department-of-corrections-ma
+  confirmed: false
+  rows: 30
+  evidence: "state prison: run by the state department of corrections"
+- code: TITUSTX
+  facility: TITUS COUNTY JAIL
+  state: TX
+  agency: titus-county-sheriffs-office-tx
+  confirmed: false
+  rows: 29
+  evidence: name matcher and county link agree
+- code: DENTOTX
+  facility: DENTON COUNTY JAIL
+  state: TX
+  agency: denton-county-sheriffs-office-tx
+  confirmed: false
+  rows: 27
+  evidence: name matcher and county link agree
+- code: HPKNSTX
+  facility: HOPKINS COUNTY JAIL
+  state: TX
+  agency: hopkins-county-sheriffs-office-tx
+  confirmed: false
+  rows: 26
+  evidence: name matcher and county link agree
+- code: REFUGTX
+  facility: REFUGIO COUNTY SHERIFF
+  state: TX
+  agency: refugio-county-sheriffs-office-tx
+  confirmed: false
+  rows: 26
+  evidence: name matcher and county link agree
+- code: AZDCSAF
+  facility: ADOC SAFFORD, AZ
+  state: AZ
+  agency: arizona-department-of-corrections-az
+  confirmed: false
+  rows: 24
+  evidence: "state prison: run by the state department of corrections"
+- code: HOODCTX
+  facility: HOOD COUNTY SHERIFF'S DEPT.
+  state: TX
+  agency: hood-county-sheriffs-office-tx
+  confirmed: false
+  rows: 22
+  evidence: name matcher and county link agree
+- code: WEBERUT
+  facility: WEBER COUNTY JAIL
+  state: UT
+  agency: weber-county-sheriffs-office-ut
+  confirmed: false
+  rows: 21
+  evidence: name matcher and county link agree
+- code: ELLISTX
+  facility: ELLIS COUNTY SHERIFF'S DEPT.
+  state: TX
+  agency: ellis-county-sheriffs-office-tx
+  confirmed: false
+  rows: 21
+  evidence: name matcher and county link agree
+- code: MACISHI
+  facility: MCI SHIRLEY
+  state: MA
+  agency: massachusetts-department-of-corrections-ma
+  confirmed: false
+  rows: 21
+  evidence: "state prison: run by the state department of corrections"
+- code: WTHPDOK
+  facility: WEATHERFORD POLICE DEPARTMENT
+  state: OK
+  agency: weatherford-police-department-ok
+  confirmed: false
+  rows: 20
+  evidence: name matcher only
+- code: ATASCTX
+  facility: ATASCOSA COUNTY JAIL
+  state: TX
+  agency: atascosa-county-sheriffs-office-tx
+  confirmed: false
+  rows: 20
+  evidence: name matcher and county link agree
+- code: KNXDFTN
+  facility: KNOX COUNTY DETENTION FACILITY
+  state: TN
+  agency: knox-county-sheriffs-office-tn
+  confirmed: false
+  rows: 19
+  evidence: county link only (name matcher found nothing)
+- code: COLUMGA
+  facility: COLUMBIA COUNTY SHERIFF
+  state: GA
+  agency: columbia-county-sheriffs-office-ga
+  confirmed: false
+  rows: 17
+  evidence: name matcher and county link agree
+- code: OLDHAKY
+  facility: OLDHAM COUNTY JAIL
+  state: KY
+  agency: oldham-county-detention-center-ky
+  confirmed: false
+  rows: 16
+  evidence: county link only (name matcher found nothing)
+- code: BRYANOK
+  facility: BRYAN COUNTY SHERIFF/JAIL
+  state: OK
+  agency: bryan-county-sheriffs-office-ok
+  confirmed: false
+  rows: 16
+  evidence: name matcher and county link agree
+- code: AZSPKNG
+  facility: ARIZONA STATE PRISON-KINGMAN
+  state: AZ
+  agency: arizona-department-of-corrections-az
+  confirmed: false
+  rows: 16
+  evidence: "state prison: run by the state department of corrections"
+- code: CRAIGOK
+  facility: CRAIG COUNTY JAIL
+  state: OK
+  agency: craig-county-sheriffs-office-ok
+  confirmed: false
+  rows: 15
+  evidence: name matcher and county link agree
+- code: ERATHTX
+  facility: ERATH COUNTY JAIL
+  state: TX
+  agency: erath-county-sheriffs-office-tx
+  confirmed: false
+  rows: 14
+  evidence: name matcher and county link agree
+- code: AZDCTUC
+  facility: AZ DPT CORRECTIONS TUCSON
+  state: AZ
+  agency: arizona-department-of-corrections-az
+  confirmed: false
+  rows: 14
+  evidence: "state prison: run by the state department of corrections"
+- code: GWINNGA
+  facility: GWINNETT COUNTY JAIL
+  state: GA
+  agency: gwinnett-county-sheriffs-office-ga
+  confirmed: false
+  rows: 14
+  evidence: name matcher only
+- code: MATREAT
+  facility: MASSACHUSETTS TREATMENT CENTER
+  state: MA
+  agency: massachusetts-department-of-corrections-ma
+  confirmed: false
+  rows: 14
+  evidence: "state prison: run by the state department of corrections"
+- code: BURNETX
+  facility: BURNET COUNTY JAIL
+  state: TX
+  agency: burnet-county-sheriffs-office-tx
+  confirmed: false
+  rows: 13
+  evidence: name matcher and county link agree
+- code: GREENTN
+  facility: GREENE COUNTY SHERIFF, TN
+  state: TN
+  agency: greene-county-sheriffs-office-tn
+  confirmed: false
+  rows: 12
+  evidence: name matcher and county link agree
+- code: BEXARTX
+  facility: BEXAR COUNTY JAIL
+  state: TX
+  agency: bexar-county-sheriffs-office-tx
+  confirmed: false
+  rows: 11
+  evidence: name matcher and county link agree
+- code: ETOWAAL
+  facility: ETOWAH COUNTY JAIL (AL)
+  state: AL
+  agency: etowah-county-sheriffs-office-al
+  confirmed: false
+  rows: 11
+  evidence: county link only (name matcher found nothing)
+- code: CECILMD
+  facility: CECIL COUNTY DETENTION
+  state: MD
+  agency: cecil-county-sheriffs-office-md
+  confirmed: false
+  rows: 11
+  evidence: name matcher and county link agree
+- code: WASHIAR
+  facility: WASHINGTON COUNTY JAIL
+  state: AR
+  agency: washington-county-sheriffs-office-ar
+  confirmed: false
+  rows: 11
+  evidence: name matcher and county link agree
+- code: COMANTX
+  facility: COMANCHE CO LAW ENFOR CTR
+  state: TX
+  agency: comanche-county-sheriffs-office-tx
+  confirmed: false
+  rows: 11
+  evidence: county link only (name matcher found nothing)
+- code: BAKERFL
+  facility: BAKER COUNTY SHERIFF DEPT.
+  state: FL
+  agency: baker-county-sheriffs-office-fl
+  confirmed: false
+  rows: 10
+  evidence: name matcher and county link agree
+- code: AZSVCPC
+  facility: ARIZONA STATE PRISON - YUMA
+  state: AZ
+  agency: arizona-department-of-corrections-az
+  confirmed: false
+  rows: 10
+  evidence: "state prison: run by the state department of corrections"
+- code: PANOLTX
+  facility: PANOLA COUNTY JAIL
+  state: TX
+  agency: panola-county-sheriffs-office-tx
+  confirmed: false
+  rows: 10
+  evidence: name matcher and county link agree
+- code: TNTURNP
+  facility: TURNEY CENTER PRISON
+  state: TN
+  agency: tennessee-department-of-corrections-tn
+  confirmed: false
+  rows: 10
+  evidence: "state prison: run by the state department of corrections"
+- code: ARCHETX
+  facility: ARCHER COUNTY JAIL
+  state: TX
+  agency: archer-county-sheriffs-office-tx
+  confirmed: false
+  rows: 10
+  evidence: name matcher and county link agree

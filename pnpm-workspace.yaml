@@ -4,3 +4,5 @@ allowBuilds:
   aws-sdk: false
   esbuild: false
   playwright-chromium: false
+  sharp: set this to true or false
+minimumReleaseAge: 10080

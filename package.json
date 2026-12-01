@@ -24,7 +24,9 @@
     "social:instagram:staging": "STAGE=staging sst shell --stage staging node packages/web/scripts/publish-social-instagram.mjs",
     "social:instagram:prod": "STAGE=prod sst shell --stage prod node packages/web/scripts/publish-social-instagram.mjs",
     "social:notify-ready:staging": "STAGE=staging sst shell --stage staging node packages/web/scripts/notify-social-ready.mjs",
-    "social:notify-ready:prod": "STAGE=prod sst shell --stage prod node packages/web/scripts/notify-social-ready.mjs"
+    "social:notify-ready:prod": "STAGE=prod sst shell --stage prod node packages/web/scripts/notify-social-ready.mjs",
+    "social:reel:staging": "STAGE=staging sst shell --stage staging node packages/web/scripts/post-new-agencies-reel.mjs",
+    "social:reel:prod": "STAGE=prod sst shell --stage prod node packages/web/scripts/post-new-agencies-reel.mjs"
   },
   "devDependencies": {
     "sst": "^3.17.25"

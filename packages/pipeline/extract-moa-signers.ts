@@ -25,8 +25,11 @@
  * array (every PDF) plus flat top-level fields copied from a chosen "primary"
  * agreement (JEM>TFM>WSO>first) so back-compat consumers keep working.
  *
- * Runs incrementally: already-processed agencies are skipped unless --force or
- * they were parsed by an older PARSER_VERSION.
+ * Also writes each PDF's text to data/moa_text/<blob sha>.txt, which
+ * build-moa-text.ts publishes for the MCP server.
+ *
+ * Runs incrementally: already-processed agencies are skipped unless --force,
+ * they were parsed by an older PARSER_VERSION, or a PDF's text file is missing.
  *
  * Usage:
  *   pnpm -F pipeline extract:moa-signers
@@ -51,6 +54,11 @@ import { tmpdir } from "node:os";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const MOA_AGREEMENTS_PATH = resolve(__dirname, "data/moa_agreements.json");
 const OUT_PATH = resolve(__dirname, "data/moa_extracts.json");
+// The text pdftotext read from each PDF, one file per blob SHA. Kept beside the
+// extracts (gitignored, cached in CI with them) so build-moa-text.ts can publish
+// it; before this the text was parsed for signers and thrown away.
+const TEXT_DIR = resolve(__dirname, "data/moa_text");
+const textPath = (sha: string) => resolve(TEXT_DIR, `${sha}.txt`);
 
 const GH_TOKEN = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN;
 const ghHeaders: Record<string, string> = {
@@ -629,11 +637,18 @@ function needsRetry(v: MoaExtract | undefined): boolean {
   if (v.agreements?.some((a) => a.error)) return true;
   return !v.ice_field_office && !v.ice_signer_name && !v.lea_poc_name;
 }
+// An agency extracted before the text was kept, or whose index gained a PDF, is
+// read again. A PDF that failed to parse has no text and is not retried for it.
+function lacksText(key: string, ags: IndexedAgreement[]): boolean {
+  const failed = new Set((existing[key]?.agreements ?? []).filter((a) => a.error).map((a) => a.sha));
+  return ags.some((a) => !failed.has(a.sha) && !existsSync(textPath(a.sha)));
+}
+mkdirSync(TEXT_DIR, { recursive: true });
 const toProcess = FORCE
   ? entries
   : RETRY
   ? entries.filter(([key]) => needsRetry(existing[key]))
-  : entries.filter(([key]) => !existing[key] || existing[key].error || existing[key].parser_version !== PARSER_VERSION);
+  : entries.filter(([key, ags]) => !existing[key] || existing[key].error || existing[key].parser_version !== PARSER_VERSION || lacksText(key, ags));
 
 const totalPdfs = entries.reduce((n, [, ags]) => n + ags.length, 0);
 console.log(
@@ -654,6 +669,7 @@ async function extractAgreement(ag: IndexedAgreement, tmpPdf: string): Promise<A
     await downloadPdf(ag.sha, tmpPdf);
     const text = pdfToText(tmpPdf);
     if (!text.trim()) throw new Error("pdftotext returned empty text");
+    writeFileSync(textPath(ag.sha), text);
     Object.assign(out, parseMoa(text));
   } catch (e: any) {
     out.error = e.message ?? String(e);
@@ -705,8 +721,11 @@ async function worker(slot: number): Promise<void> {
     const extract = await processAgency(agencyKey, ags, tmpPdf);
 
     // A re-parse must not trade a good record for a failed download. Keep the old
-    // one — still on the old PARSER_VERSION, so the next run retries it.
-    const keptPrev = !!prev && !prev.error && extract.agreements.some((a) => a.error);
+    // one — still on the old PARSER_VERSION, so the next run retries it. Nor may a
+    // failure replace a failure: a file that never parses (Ashford PD, AL, re-saved
+    // upstream daily with new bytes) would otherwise rewrite its record, and with it
+    // agency_index.json, on every run (#487). It is still retried every run.
+    const keptPrev = !!prev && extract.agreements.some((a) => a.error) && (!prev.error || !!extract.error);
     if (!keptPrev) existing[agencyKey] = extract;
     done++;
     pdfTotal += extract.agreements.length;

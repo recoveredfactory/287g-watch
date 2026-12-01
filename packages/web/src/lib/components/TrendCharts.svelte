@@ -42,7 +42,6 @@
   $: stateOptions = Object.keys(stateCounts).sort((a, b) =>
     (STATE_NAMES[a] ?? a).localeCompare(STATE_NAMES[b] ?? b),
   );
-  $: scopeLabel = selectedState ? (STATE_NAMES[selectedState] ?? selectedState) : m.trend_scope_us();
 
   // ── Time axis ───────────────────────────────────────────────────────────────
   // Months are integer indices relative to a Jan 2025 epoch (Dec 2024 = -1),
@@ -69,21 +68,16 @@
     return { model, values, first: values[0] ?? 0, final: values[values.length - 1] ?? 0 };
   });
   $: maxModel = Math.max(1, ...series.flatMap((s) => s.values));
-  // Distinct figures: total agreements (sum of the lines) vs. agencies (scope
-  // size). Agreements ≥ agencies because agencies can hold more than one model.
+  // State pages print the total agreements (the sum of the lines). The homepage
+  // doesn't (#349): its summary figures sit beside the chart, the line ends carry
+  // each model's count, and a second agency count there read as a contradiction.
   $: totalAgreements = series.reduce((n, s) => n + s.final, 0);
-  $: nationalAgencies = Object.values(stateCounts).reduce((n, c) => n + c, 0);
-  $: totalAgencies = selectedState ? (stateCounts[selectedState] ?? 0) : nationalAgencies;
-  // Bold figures composed into the translated summary line (rendered via {@html}).
-  $: agreementsPhrase = (totalAgreements === 1 ? m.trend_count_agreements_one : m.trend_count_agreements_other)({
-    count: `<span class="font-semibold" style="color: var(--color-ink-900);">${nf.format(totalAgreements)}</span>`,
+  // Bold figure composed into the translated summary line (rendered via {@html}).
+  $: summaryHtml = m.trend_summary_plain({
+    agreements: (totalAgreements === 1 ? m.trend_count_agreements_one : m.trend_count_agreements_other)({
+      count: `<span class="font-semibold" style="color: var(--color-ink-900);">${nf.format(totalAgreements)}</span>`,
+    }),
   });
-  $: agenciesPhrase = (totalAgencies === 1 ? m.trend_count_agencies_one : m.trend_count_agencies_other)({
-    count: `<span class="font-semibold" style="color: var(--color-ink-900);">${nf.format(totalAgencies)}</span>`,
-  });
-  $: summaryHtml = hideSelector
-    ? m.trend_summary_plain({ agreements: agreementsPhrase })
-    : m.trend_summary_scoped({ agreements: agreementsPhrase, agencies: agenciesPhrase });
 
   // ── Geometry / scales (manual; keeps us off a charting dep) ─────────────────
   // Generous right margin: the direct end labels are the cramped spot, and we
@@ -92,14 +86,16 @@
   // The viewBox width tracks the rendered width 1:1 (via bind:clientWidth), so
   // the chart fills whatever the container gives it and type renders at its
   // true pixel size on every viewport — wide on desktop instead of square,
-  // no shrunken labels on mobile. Height stays fixed.
+  // no shrunken labels on mobile. Height is 370 on wide screens and follows the
+  // width on narrow ones (#349), so a phone gets a short, wide chart rather than
+  // a near-square one that fills the screen.
   let measuredW = 0; // 0 until mounted; fall back to the old fixed width for SSR
   $: W = Math.max(360, Math.round(measuredW) || 520);
-  const H = 370;
+  $: H = W < 560 ? Math.max(230, Math.round(W * 0.64)) : 370;
   const PAD = { t: 14, r: 104, b: 26, l: 40 };
   $: innerW = W - PAD.l - PAD.r;
-  const innerH = H - PAD.t - PAD.b;
-  const baselineY = PAD.t + innerH;
+  $: innerH = H - PAD.t - PAD.b;
+  $: baselineY = PAD.t + innerH;
   $: xAt = (m: number) =>
     PAD.l + (endIdx === START_IDX ? innerW : ((m - START_IDX) / (endIdx - START_IDX)) * innerW);
   $: yAt = (v: number) => PAD.t + innerH - (v / maxModel) * innerH;
@@ -169,12 +165,14 @@
       (s) => s.first > 0 && !gridYs.some((gy) => Math.abs(yAt(s.first) - gy) < 9),
     );
     const ys = spreadY(picked.map((s) => yAt(s.first)));
-    return picked.map((s, i) => ({ model: s.model, value: s.first, y: ys[i] }));
+    // Spreading can push a label onto an axis number; drop it there rather than print over it.
+    return picked.map((s, i) => ({ model: s.model, value: s.first, y: ys[i] })).filter((l) => !gridYs.some((gy) => Math.abs(l.y - gy) < 11));
   })();
 </script>
 
 <section class={embedded ? "" : "border-b px-4 py-6 sm:px-6 sm:py-8"} style={embedded ? "" : "border-color: var(--color-paper-200); background: var(--color-paper-50);"}>
-  <div class={embedded ? "" : "mx-auto max-w-[720px]"}>
+  <div class={embedded ? "" : "mx-auto max-w-6xl"}>
+  <div class={embedded ? "" : "max-w-[720px]"}>
     <!-- Headline stays plain text; the scope control is an ordinary select on the header row -->
     <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
       <h2 class="font-serif text-[length:var(--text-h2)] font-bold" style="color: var(--color-ink-900);">
@@ -188,7 +186,7 @@
           class="cursor-pointer rounded border px-2 py-1 text-sm focus:outline-none focus:ring-1"
           style="border-color: var(--color-paper-200); background: var(--color-paper-50); color: var(--color-ink-900);"
         >
-          <option value="">{m.trend_scope_national({ count: nf.format(nationalAgencies) })}</option>
+          <option value="">{m.trend_scope_national()}</option>
           {#each stateOptions as st}
             <option value={st}>{STATE_NAMES[st] ?? st} ({nf.format(stateCounts[st])})</option>
           {/each}
@@ -196,20 +194,25 @@
       </label>
       {/if}
     </div>
-    <p class="mt-1 text-sm" style="color: var(--color-ink-700);">
-      {hideSelector ? m.trend_subtitle_plain() : m.trend_subtitle_scoped({ scope: scopeLabel })}
-    </p>
-    <!-- Distinct figures: an agency can hold more than one model -->
-    <p class="mt-2 text-sm" style="color: var(--color-ink-500);">{@html summaryHtml}</p>
+    {#if hideSelector}
+      <p class="mt-1 text-sm" style="color: var(--color-ink-700);">{m.trend_subtitle_plain()}</p>
+      <!-- Distinct figures: an agency can hold more than one model -->
+      <p class="mt-2 text-sm" style="color: var(--color-ink-700);">{@html summaryHtml}</p>
+    {:else}
+      <!-- Homepage: one line says what the lines count, including the rule the
+           state pages keep in a note under the chart. -->
+      <p class="mt-1 text-sm" style="color: var(--color-ink-700); text-wrap: pretty;">{m.trend_lead()}</p>
+    {/if}
 
-    <!-- Legend (full names; mini codes match the in-chart labels) -->
-    <div class="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+    <!-- Legend (full names; mini codes match the in-chart labels). The homepage
+         leaves the counts to the line ends, which already print them. -->
+    <div class="flex flex-wrap gap-x-5 gap-y-2 text-sm {hideSelector ? 'mt-5' : 'mt-4'}">
       {#each series as s}
         <span class="inline-flex items-center gap-1.5" style="color: var(--color-ink-700);">
           <span class="inline-block h-2.5 w-2.5 rounded-sm" style="background: {MODEL_COLORS[s.model]};"></span>
           <ModelLink model={s.model} />
-          <span style="color: var(--color-ink-500);">{MODEL_MINI[s.model] ?? ""}</span>
-          <span class="font-semibold" style="color: var(--color-ink-900);">{nf.format(s.final)}</span>
+          <span style="color: var(--color-ink-700);">{MODEL_MINI[s.model] ?? ""}</span>
+          {#if hideSelector}<span class="font-semibold" style="color: var(--color-ink-900);">{nf.format(s.final)}</span>{/if}
         </span>
       {/each}
     </div>
@@ -220,14 +223,20 @@
         <!-- simple numeric y-axis: a few round ticks + faint gridlines -->
         {#each yTicks as t}
           <line x1={PAD.l} y1={yAt(t)} x2={W - PAD.r} y2={yAt(t)} stroke="var(--color-paper-200)" />
-          <text x={PAD.l - 6} y={yAt(t) + 3} text-anchor="end" style="font-size: 11px; fill: var(--color-ink-500);">{nf.format(t)}</text>
+          <text x={PAD.l - 6} y={yAt(t) + 3} text-anchor="end" style="font-size: 11px; fill: var(--color-ink-700);">{nf.format(t)}</text>
         {/each}
         {#each ticks as t, i}
-          <text x={xAt(t)} y={H - 8} text-anchor={i === 0 ? "start" : i === ticks.length - 1 ? "end" : "middle"} style="font-size: 11px; fill: var(--color-ink-500);">{monthLabelShort(t)}</text>
+          <text x={xAt(t)} y={H - 8} text-anchor={i === 0 ? "start" : i === ticks.length - 1 ? "end" : "middle"} style="font-size: 11px; fill: var(--color-ink-700);">{monthLabelShort(t)}</text>
         {/each}
 
         {#each series as s}
           <path d={stepPath(s.values)} fill="none" stroke="{MODEL_COLORS[s.model]}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
+        {/each}
+        <!-- A square where each line ends, on the latest month, like the legend swatches -->
+        {#each series as s}
+          {#if s.values.length}
+            <rect x={xAt(months[s.values.length - 1]) - 4.5} y={yAt(s.values[s.values.length - 1]) - 4.5} width="9" height="9" rx="1.5" fill={MODEL_COLORS[s.model]} stroke="var(--color-paper-50)" stroke-width="1.5" />
+          {/if}
         {/each}
         <!-- Direct labels: starting value (when above 0) at the left, mini code + total at the right -->
         {#each startLabels as l}
@@ -235,15 +244,18 @@
             style="font-size: 11px; font-weight: 600;" fill={MODEL_COLORS[l.model]}>{nf.format(l.value)}</text>
         {/each}
         {#each series as s, i}
-          <text x={xAt(endIdx) + 6} y={endLabelY[i] + 4} text-anchor="start"
+          <text x={xAt(endIdx) + 9} y={endLabelY[i] + 4} text-anchor="start"
             style="font-size: 11px; font-weight: 600;" fill={MODEL_COLORS[s.model]}>{MODEL_MINI[s.model] ?? ""} {nf.format(s.final)}</text>
         {/each}
       </svg>
     </div>
     {/if}
 
-    <p class="mt-3 text-xs italic" style="color: var(--color-ink-500);">
-      {m.trend_experimental_note()}
-    </p>
+    {#if hideSelector}
+      <p class="mt-3 text-xs italic" style="color: var(--color-ink-700);">
+        {m.trend_experimental_note()}
+      </p>
+    {/if}
+  </div>
   </div>
 </section>

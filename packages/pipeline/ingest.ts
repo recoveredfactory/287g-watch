@@ -22,7 +22,10 @@ import { fileURLToPath } from 'node:url'
 import slugifyLib from 'slugify'
 import { read as xlsxRead, utils as xlsxUtils } from 'xlsx'
 import { parse as parseYaml } from 'yaml'
+import { editDistance } from './lib/editDistance'
+import { buildHistory as buildHistoryOf, canonName, distinctiveTokens, garbledRows, handoffNameMatch, handoffToks, historyKey, jaccard, lastCapturePerDate, renamedAs, rosterEventProblems, sameSet, STATE_ABBREVS, STATE_FULL_BY_ABBR, type HistoryEvent } from './lib/roster'
 import { writeAgencyDownloads } from './lib/downloads'
+import { writeElections } from './lib/elections'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const OUT_DIR = resolve(__dirname, '../web/static/data/dist')
@@ -59,24 +62,6 @@ async function ghFetch(url: string): Promise<Response> {
   return fetch(url, { headers: url.startsWith('https://api.github.com') || url.startsWith('https://raw.githubusercontent.com') ? ghHeaders : {} })
 }
 
-const STATE_ABBREVS: Record<string, string> = {
-  ALABAMA: 'AL', ALASKA: 'AK', ARIZONA: 'AZ', ARKANSAS: 'AR',
-  CALIFORNIA: 'CA', COLORADO: 'CO', CONNECTICUT: 'CT', DELAWARE: 'DE',
-  FLORIDA: 'FL', GEORGIA: 'GA', HAWAII: 'HI', IDAHO: 'ID',
-  ILLINOIS: 'IL', INDIANA: 'IN', IOWA: 'IA', KANSAS: 'KS',
-  KENTUCKY: 'KY', LOUISIANA: 'LA', MAINE: 'ME', MARYLAND: 'MD',
-  MASSACHUSETTS: 'MA', MICHIGAN: 'MI', MINNESOTA: 'MN', MISSISSIPPI: 'MS',
-  MISSOURI: 'MO', MONTANA: 'MT', NEBRASKA: 'NE', NEVADA: 'NV',
-  'NEW HAMPSHIRE': 'NH', 'NEW JERSEY': 'NJ', 'NEW MEXICO': 'NM', 'NEW YORK': 'NY',
-  'NORTH CAROLINA': 'NC', 'NORTH DAKOTA': 'ND', OHIO: 'OH', OKLAHOMA: 'OK',
-  OREGON: 'OR', PENNSYLVANIA: 'PA', 'RHODE ISLAND': 'RI', 'SOUTH CAROLINA': 'SC',
-  'SOUTH DAKOTA': 'SD', TENNESSEE: 'TN', TEXAS: 'TX', UTAH: 'UT',
-  VERMONT: 'VT', VIRGINIA: 'VA', WASHINGTON: 'WA', 'WEST VIRGINIA': 'WV',
-  WISCONSIN: 'WI', WYOMING: 'WY', 'DISTRICT OF COLUMBIA': 'DC',
-  'PUERTO RICO': 'PR', GUAM: 'GU', 'VIRGIN ISLANDS': 'VI',
-  'AMERICAN SAMOA': 'AS', 'NORTHERN MARIANA ISLANDS': 'MP',
-}
-
 const MODEL_PRIORITY = [
   'Jail Enforcement Model',
   'Task Force Model',
@@ -103,18 +88,21 @@ function foldModel(s: string): string {
 const MODEL_CANONICAL = new Map(MODEL_PRIORITY.map((m) => [foldModel(m), m]))
 const unknownModels = new Set<string>()
 
-function normalizeModel(raw: string): string {
-  if (!raw) return raw
+// An unrecognized SUPPORT TYPE is "model unknown" (null), not a fourth model:
+// ICE has put the agency's TYPE there ("Municipality", #385), and shipped
+// verbatim it read as a model on the site. The agency stays on the roster with
+// no model. A genuinely new model would land here too; this warning and the
+// "Model unknown" line in the summary are how it surfaces.
+function normalizeModel(raw: string): string | null {
+  if (!raw) return null
   const folded = foldModel(raw)
   const canonical = MODEL_CANONICAL.get(folded) ?? MODEL_VARIANTS[folded]
   if (canonical) return canonical
-  // Pass unknowns through rather than dropping them — a genuinely new model
-  // should surface downstream, not vanish — but flag it for triage.
   if (!unknownModels.has(raw)) {
     unknownModels.add(raw)
-    console.warn(`  ⚠ Unrecognized SUPPORT TYPE passed through unnormalized: "${raw}"`)
+    console.warn(`  ⚠ Unrecognized SUPPORT TYPE "${raw}": treated as model unknown (#385)`)
   }
-  return raw
+  return null
 }
 
 const COUNTY_SUFFIX =
@@ -137,15 +125,10 @@ interface NormalizedRow {
   state: string
   county: string | null
   agency_type: string | null
+  roster_corrections: RosterCorrection[] | null
   model: string | null
   signed_date: string | null
   moa_url: string | null
-}
-
-export interface HistoryEvent {
-  date: string      // YYYY-MM-DD
-  added: string[]   // models that appeared since prior sample
-  removed: string[] // models that disappeared since prior sample
 }
 
 export interface LeeData {
@@ -197,16 +180,26 @@ export interface AgencyNote {
   text: string
 }
 
+// `ice` is the value in ICE's file; the record's own field holds ours.
+interface RosterCorrection {
+  field: 'agency_type' | 'county' | 'name'
+  ice: string | null
+}
+
 interface Agency {
   slug: string
   name: string
   state: string
   county: string | null
+  county_fips: string | null
   city: null
   agency_type: string
   models: string[]
   primary_model: string | null
   signed_date: string | null
+  // Each model's own SIGNED date in the agency's latest snapshot (the earliest, where ICE lists a model twice).
+  // signed_date is the agency's first agreement of any kind; /interstates counts Task Force from this (#404).
+  model_signed: Record<string, string>
   first_seen_date: string | null
   terminated_date: string | null
   population: number | null
@@ -238,6 +231,8 @@ interface Agency {
   lee: LeeData | null
   agreement: AgreementMetadata | null
   notes: AgencyNote[] | null
+  // Fields where ROSTER_FIXES replaced ICE's value, with what ICE's file says. #387
+  roster_corrections: RosterCorrection[] | null
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -279,12 +274,6 @@ function str(val: unknown): string {
   return String(val ?? '').trim()
 }
 
-// Stable cross-snapshot key: lowercase, alphanumeric only
-function historyKey(name: string, state: string): string {
-  const normalized = name.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim()
-  return `${state.toUpperCase()}\x00${normalized}`
-}
-
 // Upstream rows whose TYPE (and sometimes COUNTY) is wrong. TYPE picks both the
 // geocode cascade and the FBI LEE bucket, so a town department typed "County" got
 // its county's centroid, ORI and population. #322
@@ -296,7 +285,52 @@ const ROSTER_FIXES: Record<string, { agency_type?: string; county?: string }> = 
   [historyKey('Stamford Police Department', 'TX')]: { agency_type: 'Municipality' },
   // Sheet says Yoakum County, ~350 mi away. The city straddles DeWitt/Lavaca; its Census point is in Lavaca.
   [historyKey('Yoakum Police Department', 'TX')]: { agency_type: 'Municipality', county: 'Lavaca County' },
+  // Sheet: "Lee/Monroe Counties". The city straddles both, so the county text is left as ICE's. #391
+  [historyKey('Nettleton Police Department', 'MS')]: { agency_type: 'Municipality' },
   [historyKey('Shoshoni Police Department', 'WY')]: { agency_type: 'Municipality' },
+  // Sheriff's offices whose county the sheet misspells or, for Weakley, gets wrong (Wayne is 150 mi away).
+  [historyKey("Weakley County Sheriff's Office", 'TN')]: { county: 'Weakley County' },
+  [historyKey("Franklin County Sheriff's Office", 'AL')]: { county: 'Franklin County' }, // "Frankin"
+  [historyKey("Adair County Sheriff's Office", 'KY')]: { county: 'Adair County' }, // "Adaitr"
+  [historyKey("Pearl River County Sheriff's Department", 'MS')]: { county: 'Pearl River County' }, // "Pearl"
+  [historyKey("Leflore County Sheriff's Office", 'OK')]: { county: 'Le Flore County' }, // "LeFlore"
+  [historyKey("Louden County Sheriff's Office", 'TN')]: { county: 'Loudon County' }, // "Louden"
+  [historyKey("Zavala County Sheriff's Office", 'TX')]: { county: 'Zavala County' }, // "Zavala Couny"
+  [historyKey("Kanawha County Sheriff's Office", 'WV')]: { county: 'Kanawha County' }, // "Kenawha"
+}
+
+// Rows ICE filed under another agency's name while the COUNTY column still names the right one. The name decides
+// which agency a row belongs to, so it is fixed before the row is keyed. #442
+const NAME_FIXES: Array<{ state: string; ice: string; county: string; name: string }> = [
+  // Since 2026-10-28 Hansford's WSO row (signed 2026-10-13) reads "Hamilton County Sheriff's Office".
+  { state: 'TX', ice: "Hamilton County Sheriff's Office", county: 'Hansford County', name: "Hansford County Sheriff's Office" },
+]
+
+function fixName(name: string, state: string, county: string | null): { name: string; correction: RosterCorrection | null } {
+  const fix = NAME_FIXES.find((f) => f.state === state && f.ice === name && f.county === county)
+  return fix ? { name: fix.name, correction: { field: 'name', ice: name } } : { name, correction: null }
+}
+
+const withCorrection = <T extends { roster_corrections: RosterCorrection[] | null }>(r: T, c: RosterCorrection | null): T =>
+  c ? { ...r, roster_corrections: [c, ...(r.roster_corrections ?? [])] } : r
+
+// Applies a row's fix and records each field it actually changed, so a record
+// never passes our value off as ICE's. A fix ICE's file has caught up with
+// changes nothing and records nothing. #387
+function applyRosterFix(
+  key: string,
+  ice: { county: string | null; agency_type: string | null },
+): { county: string | null; agency_type: string | null; roster_corrections: RosterCorrection[] | null } {
+  const fix = ROSTER_FIXES[key]
+  const corrections: RosterCorrection[] = []
+  for (const field of ['agency_type', 'county'] as const) {
+    if (fix?.[field] && fix[field] !== ice[field]) corrections.push({ field, ice: ice[field] })
+  }
+  return {
+    county: fix?.county ?? ice.county,
+    agency_type: fix?.agency_type ?? ice.agency_type,
+    roster_corrections: corrections.length ? corrections : null,
+  }
 }
 
 // ── Rename resolution ───────────────────────────────────────────────────────
@@ -310,58 +344,6 @@ const ROSTER_FIXES: Record<string, { agency_type?: string; county?: string }> = 
 // into its surviving record so only GENUINE departures count as terminations.
 // Validated offline against all 144 clean snapshots (see #118): cleanly
 // separates 42 renames from 68 real terminations with zero false merges.
-
-const STATE_FULL_BY_ABBR: Record<string, string> = Object.fromEntries(
-  Object.entries(STATE_ABBREVS).map(([full, ab]) => [ab, full.toLowerCase()]),
-)
-
-// Aggressive canonical form for identity matching (more folding than historyKey):
-// hyphens → space, &/. /' normalized, common abbreviations expanded.
-function canonName(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[.'’,/]/g, ' ')
-    .replace(/-/g, ' ')
-    .replace(/&/g, ' and ')
-    .replace(/\bft\b/g, 'fort')
-    .replace(/\bst\b/g, 'saint')
-    .replace(/\bste\b/g, 'sainte')
-    .replace(/\btwp\b/g, 'township')
-    .replace(/\bdept\b/g, 'department')
-    .replace(/\bpd\b/g, 'police department')
-    .replace(/\bbocc\b/g, 'board of county commissioners')
-    .replace(/[^a-z0-9 ]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-// Generic agency words dropped so the distinctive part (the place / qualifier)
-// can be compared on its own.
-const RENAME_FILLER = new Set([
-  'police', 'department', 'sheriffs', 'sheriff', 'office', 'of', 'the', 'county',
-  'city', 'town', 'village', 'borough', 'services', 'service', 'public', 'safety',
-  'division', 'corrections', 'correctional', 'board', 'commissioners', 'detention',
-  'center', 'dps', 'authority', 'and', 'district',
-])
-function distinctiveTokens(name: string): Set<string> {
-  return new Set(canonName(name).split(' ').filter((w) => w && !RENAME_FILLER.has(w)))
-}
-const sameSet = (a: Set<string>, b: Set<string>): boolean =>
-  a.size === b.size && [...a].every((x) => b.has(x))
-
-// Levenshtein edit distance (small strings; iterative two-row would be leaner
-// but agency names are short enough that the full matrix is fine).
-function editDistance(a: string, b: string): number {
-  const m = a.length, n = b.length
-  if (!m) return n
-  if (!n) return m
-  const d: number[][] = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)])
-  for (let j = 0; j <= n; j++) d[0][j] = j
-  for (let i = 1; i <= m; i++)
-    for (let j = 1; j <= n; j++)
-      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
-  return d[m][n]
-}
 
 type GHEntry = { name: string; type: string; url: string }
 
@@ -384,7 +366,9 @@ interface SnapshotAgency {
   state: string
   county: string | null
   agency_type: string | null
+  roster_corrections: RosterCorrection[] | null
   signed_date: string | null
+  model_signed: Record<string, string>
 }
 
 // One snapshot row, normalized across the two upstream formats: the xlsx era
@@ -393,7 +377,8 @@ interface SnapshotAgency {
 interface SnapRow {
   stateFull: string
   name: string
-  model: string
+  support: string // raw SUPPORT TYPE; blank rows are skipped
+  model: string | null // null = model unknown (#385)
   signedRaw: unknown
   county: string | null
   agencyType: string | null
@@ -406,9 +391,10 @@ function xlsxSnapRows(buf: Buffer): SnapRow[] {
   return rows.map((r) => ({
     stateFull: str(r.STATE).toUpperCase(),
     name: str(r['LAW ENFORCEMENT AGENCY']),
+    support: str(r['SUPPORT TYPE']),
     model: normalizeModel(str(r['SUPPORT TYPE'])),
     signedRaw: r.SIGNED,
-    county: str(r.COUNTY) || null,
+    county: rosterCounty(r.COUNTY),
     agencyType: str(r.TYPE) || null,
   }))
 }
@@ -430,6 +416,7 @@ function csvSnapRows(buf: Buffer): SnapRow[] {
     out.push({
       stateFull: str(row[iState]).toUpperCase(),
       name: str(row[iAgency]),
+      support: str(row[iSupport]),
       model: normalizeModel(str(row[iSupport])),
       signedRaw: iSigned >= 0 ? row[iSigned] : null,
       county: null,
@@ -437,6 +424,11 @@ function csvSnapRows(buf: Buffer): SnapRow[] {
     })
   }
   return out
+}
+
+// Keep the earliest SIGNED date per model: ICE gives each model its own row.
+function addModelSigned(acc: Record<string, string>, model: string, signed: string | null) {
+  if (signed && (!acc[model] || signed < acc[model])) acc[model] = signed
 }
 
 // Parse a snapshot buffer (xlsx OR csv, detected by the zip magic bytes) into a
@@ -449,22 +441,25 @@ function parseSnapshot(buf: Buffer): Map<string, SnapshotAgency> {
     const state = STATE_ABBREVS[row.stateFull]
     if (!state) continue
     if (!row.name) continue
-    if (!row.model) continue
-    const key = historyKey(row.name, state)
+    if (!row.support) continue
+    const named = fixName(row.name, state, row.county)
+    const key = historyKey(named.name, state)
     let e = result.get(key)
     if (!e) {
-      const fix = ROSTER_FIXES[key]
       e = {
         models: new Set(),
-        name: row.name,
+        name: named.name,
         state,
-        county: fix?.county ?? row.county,
-        agency_type: fix?.agency_type ?? row.agencyType,
+        ...withCorrection(applyRosterFix(key, { county: row.county, agency_type: row.agencyType }), named.correction),
         signed_date: parseSignedDate(row.signedRaw),
+        model_signed: {},
       }
       result.set(key, e)
     }
-    e.models.add(row.model)
+    if (row.model) {
+      e.models.add(row.model)
+      addModelSigned(e.model_signed, row.model, parseSignedDate(row.signedRaw))
+    }
   }
   return result
 }
@@ -651,7 +646,7 @@ const KNOWN_BAD_SNAPSHOTS = new Set([
 // future before_2025 ingest drops in cleanly. See #169.
 const MIN_AGENCIES = 20
 const DROP_RATIO = 0.7
-const snapshots: SnapshotRecord[] = []
+const accepted: SnapshotRecord[] = []
 const rejected: { date: string; count: number; reason: string }[] = []
 let lastGoodCount = 0
 for (const snap of rawSnapshots) {
@@ -668,10 +663,11 @@ for (const snap of rawSnapshots) {
     console.warn(`  ⚠ SUSPECT snapshot ${snap.date}: ${count} agencies (${reason}) — verify and add to KNOWN_BAD_SNAPSHOTS if broken`)
     continue
   }
-  snapshots.push(snap)
+  accepted.push(snap)
   lastGoodCount = count
 }
-console.log(`  ${snapshots.length} snapshots accepted, ${rejected.length} rejected`)
+const snapshots = lastCapturePerDate(accepted)
+console.log(`  ${accepted.length} snapshots accepted (${snapshots.length} dates, the last capture of each), ${rejected.length} rejected`)
 for (const r of rejected) {
   console.log(`    rejected ${r.date}: ${r.count} agencies (${r.reason})`)
 }
@@ -701,29 +697,8 @@ snapshots.forEach((snap, i) => {
     }
   }
 })
-
-// Derive per-agency history: only record dates where the model set changed.
-// Takes an alias group (one canonical key plus any pre-rename keys merged into
-// it) and unions their models per snapshot, so a relabel doesn't read as a
-// drop-then-re-add. The groups never overlap in time, so the union is clean.
-function buildHistory(keys: Set<string>): HistoryEvent[] {
-  const events: HistoryEvent[] = []
-  let prev = new Set<string>()
-  for (const snap of snapshots) {
-    const curr = new Set<string>()
-    for (const k of keys) {
-      const obs = snap.agencies.get(k)
-      if (obs) for (const m of obs.models) curr.add(m)
-    }
-    const added = [...curr].filter((m) => !prev.has(m))
-    const removed = [...prev].filter((m) => !curr.has(m))
-    if (added.length || removed.length) {
-      events.push({ date: snap.date, added, removed })
-    }
-    prev = curr
-  }
-  return events
-}
+const TERMINATION_MIN_ABSENT_SNAPSHOTS = 3 // ~1 week at the every-other-day cadence
+const buildHistory = (keys: Set<string>): HistoryEvent[] => buildHistoryOf(snapshots, keys, TERMINATION_MIN_ABSENT_SNAPSHOTS)
 
 // ── 2. Normalize columns ───────────────────────────────────────────────────────
 
@@ -739,17 +714,16 @@ for (const row of rawRows) {
   const state = STATE_ABBREVS[stateFull]
   if (!state) { dropped++; continue }
 
-  const name = str(row['LAW ENFORCEMENT AGENCY'])
-  if (!name) { dropped++; continue }
+  const iceName = str(row['LAW ENFORCEMENT AGENCY'])
+  if (!iceName) { dropped++; continue }
+  const { name, correction } = fixName(iceName, state, rosterCounty(row.COUNTY))
 
   const moa = str(row.MOA)
-  const fix = ROSTER_FIXES[historyKey(name, state)]
   normalizedRows.push({
     name,
     state,
-    county: fix?.county ?? (str(row.COUNTY) || null),
-    agency_type: fix?.agency_type ?? (str(row.TYPE) || null),
-    model: normalizeModel(str(row['SUPPORT TYPE'])) || null,
+    ...withCorrection(applyRosterFix(historyKey(name, state), { county: rosterCounty(row.COUNTY), agency_type: str(row.TYPE) || null }), correction),
+    model: normalizeModel(str(row['SUPPORT TYPE'])),
     signed_date: parseSignedDate(row.SIGNED),
     moa_url: moa.startsWith('http') ? moa : null,
   })
@@ -787,8 +761,10 @@ interface GroupedAgency {
   state: string
   county: string | null
   agency_type: string | null
+  roster_corrections: RosterCorrection[] | null
   models: string[]
   signed_date: string | null
+  model_signed: Record<string, string>
   moa_url: string | null
 }
 
@@ -808,13 +784,17 @@ for (const rows of byAgency.values()) {
     ...new Set(rows.map((r) => r.model).filter((m): m is string => !!m)),
   ].sort()
   const moa = rows.map((r) => r.moa_url).find((u) => u?.startsWith('http')) ?? null
+  const modelSigned: Record<string, string> = {}
+  for (const r of rows) if (r.model) addModelSigned(modelSigned, r.model, r.signed_date)
   grouped.push({
     name: displayName,
     state: first.state,
     county: first.county,
     agency_type: first.agency_type,
+    roster_corrections: first.roster_corrections,
     models,
     signed_date: first.signed_date,
+    model_signed: modelSigned,
     moa_url: moa,
   })
 }
@@ -850,6 +830,12 @@ if (looksMunicipal.length > 0) {
 // bare names both resolve.
 
 // Fold the spelling variants the upstream sheet and the Census files disagree on.
+// ICE's sheet carries Excel's "#N/A" as text ("#NA") where its county lookup failed.
+function rosterCounty(v: unknown): string | null {
+  const c = str(v)
+  return c && !/^#N\/?A$/i.test(c) ? c : null
+}
+
 const normPlace = (s: string): string =>
   s
     .toUpperCase()
@@ -916,7 +902,7 @@ const AGENCY_TAIL =
 const placeNameFromAgency = (name: string): string =>
   name.replace(/^(City|Town|Village|Borough)\s+of\s+/i, '').replace(AGENCY_TAIL, '').trim()
 
-async function loadGazetteer(url: string): Promise<Array<[string, string, number, number]>> {
+async function loadGazetteer(url: string): Promise<Array<[string, string, number, number, string]>> {
   const resp = await fetch(url)
   if (!resp.ok) throw new Error(`Census Gazetteer ${url}: ${resp.status}`)
   const zip = new AdmZip(Buffer.from(await resp.arrayBuffer()))
@@ -925,15 +911,16 @@ async function loadGazetteer(url: string): Promise<Array<[string, string, number
   const [headerLine, ...dataLines] = txtEntry.getData().toString('latin1').trim().split('\n')
   const headers = headerLine.split('\t').map((h) => h.trim())
   const col = (name: string) => headers.indexOf(name)
-  const out: Array<[string, string, number, number]> = []
+  const out: Array<[string, string, number, number, string]> = []
   for (const line of dataLines) {
     const cols = line.split('\t')
     const state = cols[col('USPS')]?.trim()
     const name = cols[col('NAME')]?.trim()
+    const geoid = cols[col('GEOID')]?.trim()
     const lat = parseFloat(cols[col('INTPTLAT')]?.trim())
     const lng = parseFloat(cols[col('INTPTLONG')]?.trim())
-    if (!state || !name || isNaN(lat) || isNaN(lng)) continue
-    out.push([state, name, lat, lng])
+    if (!state || !name || !geoid || isNaN(lat) || isNaN(lng)) continue
+    out.push([state, name, lat, lng, geoid])
   }
   return out
 }
@@ -953,6 +940,16 @@ for (const [state, name, lat, lng] of countyRows) {
   const key = (n: string) => `${n}|${state}`
   if (!counties.has(key(full))) counties.set(key(full), [lat, lng])
   if (!counties.has(key(stripped))) counties.set(key(stripped), [lat, lng])
+}
+
+// County FIPS by the same name keys. A key two counties share (a Virginia county and the
+// independent city of the same name) resolves to nothing rather than to the wrong one.
+const countyFips = new Map<string, Set<string>>()
+for (const [state, name, , , geoid] of countyRows) {
+  for (const n of [normPlace(name), normPlace(name.replace(COUNTY_SUFFIX, ''))]) {
+    const key = `${n}|${state}`
+    countyFips.set(key, (countyFips.get(key) ?? new Set()).add(geoid))
+  }
 }
 
 // Place + county-subdivision centroids share one index (a municipality may be
@@ -975,6 +972,21 @@ function countyLatLng(county: string | null, state: string): [number, number] | 
   const full = normPlace(county)
   const stripped = normPlace(county.replace(COUNTY_SUFFIX, ''))
   return counties.get(`${full}|${state}`) ?? counties.get(`${stripped}|${state}`) ?? null
+}
+
+// Rows before 2025 have no county column, so most terminated agencies carry none;
+// a sheriff's office still names its county (#409). Only a real county of the
+// state counts: "Crow Wing County" on a Massachusetts row stays unmatched.
+const countyInName = (name: string): string | null => name.match(/^(.+? (?:County|Parish))\b/)?.[1] ?? null
+
+function countyFipsFor(name: string, county: string | null, state: string, type: string | null): string | null {
+  if (type === 'State Agency') return null
+  const target = COUNTY_OVERRIDES[`${normName(name)}|${state}`] ?? county ?? countyInName(name)
+  if (!target) return null
+  const exact = countyFips.get(`${normPlace(target)}|${state}`)
+  if (exact?.size === 1) return [...exact][0]
+  const stripped = countyFips.get(`${normPlace(target.replace(COUNTY_SUFFIX, ''))}|${state}`)
+  return stripped?.size === 1 ? [...stripped][0] : null
 }
 
 function placeLatLng(name: string, state: string): [number, number] | null {
@@ -1049,7 +1061,10 @@ function findRenameTarget(vanishedKey: string): string | null {
     const d = editDistance(c, canonName(a.name))
     if (d < bestD) { bestD = d; best = a.key }
   }
-  if (best && bestD <= 2) return best
+  // A typo keeps its agreement. Cobb/Bibb (GA) and Fulton/Moulton (TX) are two
+  // letters apart, signed years apart, and were folded together. #442
+  const sa = earliestSigned.get(vanishedKey), sb = best && earliestSigned.get(best)
+  if (best && bestD <= 2 && (!sa || !sb || sa === sb)) return best
   for (const a of cands)
     if (dt.size && sameSet(dt, distinctiveTokens(a.name)) && foldCounty(a.county) === eCounty) return a.key
   for (const a of cands) if (dt.size >= 2 && sameSet(dt, distinctiveTokens(a.name))) return a.key
@@ -1058,7 +1073,6 @@ function findRenameTarget(vanishedKey: string): string | null {
 
 // Walk every disappeared agency: merge renames into their survivor (carrying the
 // earlier first-seen + a unified history) and collect sustained departures.
-const TERMINATION_MIN_ABSENT_SNAPSHOTS = 3 // ~1 week at the every-other-day cadence
 const aliasGroups = new Map<string, Set<string>>() // survivor key → {self, ...pre-rename aliases}
 const mergedFirstIdx = new Map<string, number>()    // survivor key → earliest first-seen idx
 for (const [key, e] of observed) mergedFirstIdx.set(key, e.firstIdx)
@@ -1075,33 +1089,7 @@ for (const [key, e] of observed) mergedFirstIdx.set(key, e.firstIdx)
 // first model-add lands on the same date as this record's last model-removal AND
 // it's the same model being handed off. Name similarity is only a guard on top,
 // which is why this tier is state-agnostic — that's what lets MT→MN resolve.
-const HANDOFF_FILLER = new Set([
-  's', 'police', 'department', 'sheriffs', 'sheriff', 'office', 'of', 'the', 'county', 'city',
-  'town', 'village', 'borough', 'services', 'service', 'public', 'safety', 'division', 'corrections',
-  'correctional', 'board', 'commissioners', 'detention', 'center', 'dps', 'authority', 'and',
-  'district', 'so', 'constable', 'constables', 'state', 'jail', 'thp', 'trustees', 'facility',
-  'prison', 'patrol',
-])
-const handoffToks = (name: string): Set<string> =>
-  new Set(canonName(name).split(' ').filter((w) => w && !HANDOFF_FILLER.has(w)))
-const jaccard = (a: Set<string>, b: Set<string>): number => {
-  const inter = [...a].filter((x) => b.has(x)).length
-  const union = new Set([...a, ...b]).size
-  return union ? inter / union : 0
-}
-// Name guard on a handoff: distinctive-token overlap, a small typo, or a bare
-// state-prefix addition ("Department of Corrections" → "Virginia Department …").
-function handoffNameMatch(x: SnapshotAgency, y: SnapshotAgency): boolean {
-  if (jaccard(handoffToks(x.name), handoffToks(y.name)) >= 0.3) return true
-  const cx = canonName(x.name), cy = canonName(y.name)
-  if (editDistance(cx, cy) <= 3) return true
-  const strip = (s: string, st: string) => {
-    const sn = STATE_FULL_BY_ABBR[st]
-    return sn && s.startsWith(sn + ' ') ? s.slice(sn.length + 1) : s
-  }
-  const sx = strip(cx, x.state)
-  return !!sx && sx === strip(cy, y.state)
-}
+
 // Per-key first model-add / last model-removal / signed_date, from single-key history.
 const firstAddByKey = new Map<string, { date: string; models: string[] }>()
 const lastRemovalByKey = new Map<string, { date: string; models: string[] }>()
@@ -1125,33 +1113,65 @@ const isReviewHold = (row: SnapshotAgency): boolean =>
   (row.state === 'PA' && /cambria county sheriff/i.test(row.name))
 // Handoff edge: vanished key → the record that took over its MOA and model.
 const handoffEdge = new Map<string, string>()
+const idxOfDate = new Map(snapshots.map((s, i) => [s.date, i]))
 for (const [key, e] of observed) {
   if (activeKeys.has(key) || isReviewHold(e.lastRow)) continue
   const lr = lastRemovalByKey.get(key)
+  if (!lr) continue
   const signed = signedByKey.get(key)
-  if (!lr || !signed) continue
+  const at = idxOfDate.get(lr.date)!
+  // The record-level signed_date misses a model handed to an agency that already
+  // held another under an earlier date: Crow Wing's WSO moved from an MA row to
+  // the MN sheriff on 2025-04-17, beside a TFM signed two days before it. So a
+  // record that gains the model that day under the same per-model date counts. #442
+  const takesOver = (y: string): boolean => {
+    const now = snapshots[at].agencies.get(y)
+    const before = snapshots[at - 1].agencies.get(y)
+    return !!now && lr.models.some((m) => now.models.has(m) && !before?.models.has(m) && !!e.lastRow.model_signed[m] && now.model_signed[m] === e.lastRow.model_signed[m])
+  }
   let best: string | null = null
   let bestScore = -1
   for (const [y, ye] of observed) {
-    if (y === key || signedByKey.get(y) !== signed) continue
+    if (y === key) continue
     const fa = firstAddByKey.get(y)
-    if (!fa || fa.date !== lr.date || !lr.models.some((m) => fa.models.includes(m))) continue
+    const firstAdd = !!signed && signedByKey.get(y) === signed && !!fa && fa.date === lr.date && lr.models.some((m) => fa.models.includes(m))
+    if (!firstAdd && !takesOver(y)) continue
     if (!handoffNameMatch(e.lastRow, ye.lastRow)) continue
-    const sc = jaccard(handoffToks(e.lastRow.name), handoffToks(ye.lastRow.name))
+    // A brand-new record outranks one that only picked up a model: Pasco County
+    // BOCC split its WSO and TFM between the new Board row and the sheriff.
+    const sc = (firstAdd ? 2 : 0) + jaccard(handoffToks(e.lastRow.name), handoffToks(ye.lastRow.name))
     if (sc > bestScore) { bestScore = sc; best = y }
   }
   if (best) handoffEdge.set(key, best)
 }
-// Resolve a vanished key to its final survivor: follow handoff edges (which can
-// chain through other vanished records), then take one name-tier hop, which by
-// construction lands on an active agency. Returns the key itself if nothing
-// resolves (a genuine departure). Cycle-guarded.
+const garbledEdge = garbledRows(snapshots)
+for (const [k, into] of garbledEdge)
+  console.log(`  Garbled row: "${observed.get(k)!.lastRow.name}" (${observed.get(k)!.lastRow.state}, ${dateAt(observed.get(k)!.firstIdx)} only) read as "${observed.get(into)!.lastRow.name}"`)
+// Last tier, for what none of the above resolves: see renamedAs.
+const firstIdxOf = new Map([...observed].map(([k, e]) => [k, e.firstIdx]))
+const renameEdge = new Map<string, string>()
+for (const [key, e] of observed) {
+  if (activeKeys.has(key) || isReviewHold(e.lastRow) || garbledEdge.has(key) || handoffEdge.has(key) || findRenameTarget(key)) continue
+  const next = renamedAs(snapshots, firstIdxOf, key, e.lastIdx)
+  const label = (k: string) => `"${observed.get(k)!.lastRow.name}" (${observed.get(k)!.lastRow.state})`
+  if (next.length === 1) {
+    renameEdge.set(key, next[0])
+    console.log(`  Renamed: ${label(key)}, last listed ${dateAt(e.lastIdx)}, is ${label(next[0])}`)
+  } else if (next.length > 1) {
+    console.warn(`  ⚠ ${label(key)} left ${dateAt(e.lastIdx + 1)} with ${next.length} possible successors (${next.map(label).join(', ')}); not folded`)
+  }
+}
+// Resolve a vanished key to its final survivor: follow garbled-row and handoff
+// edges (which can chain through other vanished records), then take one
+// name-tier hop, which by construction lands on an active agency, or the
+// rename tier. Returns the key itself if nothing resolves (a genuine
+// departure). Cycle-guarded.
 function resolveSurvivor(startKey: string): string {
   const seen = new Set([startKey])
   let cur = startKey
   for (;;) {
     if (activeKeys.has(cur)) return cur
-    let nxt = handoffEdge.get(cur) ?? findRenameTarget(cur) ?? undefined
+    let nxt = garbledEdge.get(cur) ?? handoffEdge.get(cur) ?? findRenameTarget(cur) ?? renameEdge.get(cur)
     if (!nxt || seen.has(nxt)) return cur
     seen.add(nxt)
     cur = nxt
@@ -1173,15 +1193,18 @@ function foldInto(aliasKey: string, survivorKey: string) {
   const ai = observed.get(aliasKey)!.firstIdx
   if (ai < (mergedFirstIdx.get(survivorKey) ?? Infinity)) mergedFirstIdx.set(survivorKey, ai)
 }
+const vanishedKeys: string[] = []
 for (const [key, e] of observed) {
   if (activeKeys.has(key)) continue // still active
   const survivor = isReviewHold(e.lastRow) ? key : resolveSurvivor(key)
-  if (survivor !== key) {
-    foldInto(key, survivor)
-    continue
-  }
-  // No survivor: a sustained absence is a departure; a 1–2 snapshot gap is pending (#245).
-  if (N - 1 - e.lastIdx >= TERMINATION_MIN_ABSENT_SNAPSHOTS) terminationKeys.push(key)
+  if (survivor !== key) foldInto(key, survivor)
+  else vanishedKeys.push(key)
+}
+const aliasGroupOf = (key: string): Set<string> => aliasGroups.get(key) ?? new Set([key])
+const lastListedIdx = (key: string): number => Math.max(...[...aliasGroupOf(key)].map((k) => observed.get(k)!.lastIdx))
+// No survivor: a sustained absence is a departure; a 1–2 snapshot gap is pending (#245).
+for (const key of vanishedKeys) {
+  if (N - 1 - lastListedIdx(key) >= TERMINATION_MIN_ABSENT_SNAPSHOTS) terminationKeys.push(key)
   else blipKeys.push(key)
 }
 console.log(
@@ -1194,7 +1217,6 @@ function firstSeenDate(key: string): string | null {
   const idx = mergedFirstIdx.get(key) ?? observed.get(key)?.firstIdx
   return idx == null ? null : dateAt(idx)
 }
-const aliasGroupOf = (key: string): Set<string> => aliasGroups.get(key) ?? new Set([key])
 
 // Earliest signing date ICE ever reported across the alias group (so a relabel
 // doesn't reset the clock). Null if ICE never put a date on this agency.
@@ -1240,11 +1262,13 @@ for (const row of grouped) {
     name,
     state,
     county: row.county,
+    county_fips: countyFipsFor(name, row.county, state, row.agency_type),
     city: null,
     agency_type: row.agency_type ?? 'Unknown',
     models: row.models,
     primary_model: primary,
     signed_date: earliestSignedDate(aliasGroupOf(hKey)) ?? row.signed_date,
+    model_signed: row.model_signed,
     first_seen_date: firstSeenDate(hKey),
     terminated_date: null,
     population: null,
@@ -1271,6 +1295,7 @@ for (const row of grouped) {
     lee: null,
     agreement: null,
     notes: null,
+    roster_corrections: row.roster_corrections,
   })
 }
 
@@ -1301,11 +1326,13 @@ function buildVanishedAgency(key: string, terminatedDate: string | null): Agency
     name,
     state: row.state,
     county: row.county,
+    county_fips: countyFipsFor(name, row.county, row.state, row.agency_type),
     city: null,
     agency_type: row.agency_type ?? 'Unknown',
     models,
     primary_model: primary,
     signed_date: earliestSignedDate(aliasGroupOf(key)) ?? row.signed_date,
+    model_signed: row.model_signed,
     first_seen_date: firstSeenDate(key),
     terminated_date: terminatedDate,
     population: null,
@@ -1332,12 +1359,16 @@ function buildVanishedAgency(key: string, terminatedDate: string | null): Agency
     lee: null,
     agreement: null,
     notes: null,
+    roster_corrections: row.roster_corrections,
   }
 }
 
 const terminatedAgencies: Agency[] = []
+// Removed on the first snapshot without it, the date its history drops to no
+// models. The last snapshot that listed it put the removal a snapshot before
+// that drop, on the add date for an agency listed once. #442
 for (const key of terminationKeys) {
-  const a = buildVanishedAgency(key, dateAt(observed.get(key)!.lastIdx))
+  const a = buildVanishedAgency(key, dateAt(lastListedIdx(key) + 1))
   if (a) terminatedAgencies.push(a)
 }
 const pendingAgencies: Agency[] = []
@@ -1346,6 +1377,11 @@ for (const key of blipKeys) {
   if (a) pendingAgencies.push(a)
 }
 console.log(`  ${agencies.length} active agencies, ${terminatedAgencies.length} terminated`)
+const eventProblems = rosterEventProblems(agencies, terminatedAgencies, pendingAgencies)
+if (eventProblems.length) {
+  for (const p of eventProblems) console.error(`  ✗ ${p}`)
+  throw new Error(`${eventProblems.length} roster event problem(s); the MCP would report these as fact (#442)`)
+}
 
 // ── 5. Join FBI / upstream agency metadata ────────────────────────────────────
 
@@ -1695,6 +1731,7 @@ function leeToLeeData(lee: LeeRow): LeeData {
 let oriMatched = 0
 let oriFromUpstream = 0
 let oriFromHeuristic = 0
+let countyFipsFromLee = 0
 let leeAttached = 0
 let agreementAttached = 0
 const leeYearDist = new Map<number, number>()
@@ -1741,6 +1778,12 @@ for (const a of agencies) {
       // below fills it — otherwise big agencies show 0 residents (e.g. Broward
       // County: LEE 0, MOA 1,951,260). Real positive LEE values still win. #142
       if (lee.population) a.population = lee.population
+      // ICE leaves the county blank for most Florida cities (#413). The FBI names the
+      // county the agency reports from; a multi-county agency ("MANATEE, SARASOTA") stays unmatched.
+      if (!a.county_fips && a.agency_type !== 'State Agency' && lee.county_name && !/[,;]/.test(lee.county_name)) {
+        a.county_fips = countyFipsFor(a.name, lee.county_name, a.state, a.agency_type)
+        if (a.county_fips) countyFipsFromLee++
+      }
     }
   }
 
@@ -1754,6 +1797,7 @@ for (const a of agencies) {
   }
 }
 
+console.log(`  County FIPS from the FBI record where ICE gave no usable county: ${countyFipsFromLee}`)
 console.log(
   `  ORI matched: ${oriMatched}/${agencies.length} (${Math.round((100 * oriMatched) / agencies.length)}%) — upstream:${oriFromUpstream}, heuristic:${oriFromHeuristic}`,
 )
@@ -2119,7 +2163,24 @@ console.log(`Wrote ${terminatedAgencies.length} terminated agencies → ${resolv
 // their history replays in the trend charts, but with terminated_date null (#245).
 writeFileSync(resolve(OUT_DIR, 'pending_agencies.json'), JSON.stringify(pendingAgencies, null, 2))
 console.log(`Wrote ${pendingAgencies.length} pending agencies → ${resolve(OUT_DIR, 'pending_agencies.json')}`)
+// Which upstream snapshot the roster files came from. Kept out of the three
+// files the CI gate hashes, because `retrieved` moves on every run.
+writeFileSync(
+  resolve(OUT_DIR, 'roster_meta.json'),
+  JSON.stringify(
+    {
+      snapshot: snapshotName,
+      snapshot_date: snapshotDate,
+      url: `https://github.com/appelson/Tracking_287g/tree/main/sheets/${snapshotName}`,
+      retrieved: new Date().toISOString().slice(0, 10),
+      fbi_lee_years: [...leeYearDist.keys()].sort((a, b) => a - b),
+    },
+    null,
+    2,
+  ),
+)
 writeAgencyDownloads(OUT_DIR, agencies, terminatedAgencies, snapshotDate)
+writeElections(OUT_DIR, [...agencies, ...terminatedAgencies, ...pendingAgencies], new Set(agencies.map((a) => a.slug)))
 
 const geocoded = agencies.filter((a) => a.lat !== null).length
 const stateAgencies = agencies.filter((a) => a.agency_type === 'State Agency').length
@@ -2141,3 +2202,8 @@ for (const a of agencies)
 console.log('\nModel breakdown:')
 for (const [m, c] of [...modelCounts.entries()].sort((a, b) => b[1] - a[1]))
   console.log(`  ${m}: ${c}`)
+const modelUnknown = agencies.filter((a) => a.models.length === 0)
+if (modelUnknown.length > 0) {
+  console.log(`  Model unknown: ${modelUnknown.length} (on the roster, in no model count; #385)`)
+  for (const a of modelUnknown) console.log(`      ${a.state} | ${a.name}`)
+}

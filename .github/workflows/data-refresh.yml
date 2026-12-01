@@ -3,7 +3,8 @@
 # manual release flow in ARCHITECTURE.md ("Map assets & releasing").
 #
 # Triggers: twice-daily cron (data), weekly Monday cron (news), and manual
-# workflow_dispatch (stage/force/build_news inputs).
+# workflow_dispatch (stage/force/post_social/build_news/code_only/build_ice_stats
+# inputs). To ship code alone: -f stage=prod -f post_social=dry-run -f code_only=true.
 #
 # Required repo config (Settings → Secrets and variables → Actions):
 #   Secret   AWS_ROLE_ARN        IAM role for GitHub OIDC to assume (sst deploy + s3)
@@ -93,6 +94,14 @@ on:
         description: Build fresh news summaries (default carries the live site's forward)
         type: boolean
         default: false
+      code_only:
+        description: "Code only: skip the news pools, news summaries and sheriff reads (the live site's are kept). New ICE roster data still deploys in full."
+        type: boolean
+        default: false
+      build_ice_stats:
+        description: Rebuild ICE detainer/arrest stats from the Deportation Data Project (default carries the live site's forward unless it is over 6 days old)
+        type: boolean
+        default: false
   # Twice daily, both AFTER the upstream auto-commit window: appelson/
   # Tracking_287g lands its daily "Auto-commit from GitHub Actions" around
   # 17:00–20:00 UTC. 21:00 catches that day's update; 01:00 is a safety net for
@@ -155,6 +164,9 @@ jobs:
       # explicit build_news dispatch. Everything else carries the live
       # summaries forward.
       BUILD_NEWS: ${{ (github.event.schedule == '0 14 * * 1' || inputs.build_news == true) && 'true' || 'false' }}
+      # A code_only dispatch skips the slow news and sheriff steps; the live
+      # copies carried forward above them stay in place (#480).
+      CODE_ONLY: ${{ inputs.code_only == true && 'true' || 'false' }}
     steps:
       # Actions are pinned to commit SHAs (not mutable tags) so a hijacked tag
       # can't inject code that exfiltrates GITHUB_TOKEN or abuses the OIDC step.
@@ -194,9 +206,15 @@ jobs:
       - name: Restore MOA extracts cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: packages/pipeline/data/moa_extracts.json
-          key: moa-extracts-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: moa-extracts-
+          # The extracts and the text of each PDF travel together: the
+          # extract step re-reads any agency whose text file is missing. The
+          # key prefix changed when the text was added (#381), so the first
+          # run after that is a cold one (~15 min) that fills both.
+          path: |
+            packages/pipeline/data/moa_extracts.json
+            packages/pipeline/data/moa_text
+          key: moa-extracts-text-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: moa-extracts-text-
 
       # Refresh the committed agreement index against upstream (~85 API
       # calls), then extract signers/POCs from any PDFs not already covered.
@@ -220,13 +238,56 @@ jobs:
         if: always() && hashFiles('packages/pipeline/data/moa_extracts.json') != ''
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: packages/pipeline/data/moa_extracts.json
-          key: moa-extracts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            packages/pipeline/data/moa_extracts.json
+            packages/pipeline/data/moa_text
+          key: moa-extracts-text-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Run ingest pipeline
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm pipeline
+
+      # ── ICE detainer/arrest stats (Deportation Data Project) ──────────
+      # Gitignored, and copy-static-data hard-fails without them, so every
+      # deploy from this job must carry a copy. Upstream is FOIA-litigation
+      # data that moves on the order of weeks, so a tick only re-downloads the
+      # ~60MB of parquet when the live copy is over 6 days old, predates the
+      # state rollups, or was built from an older jail crosswalk (or on a
+      # build_ice_stats dispatch); otherwise it carries the live copies forward.
+      # If a rebuild fails, the live copy is carried with a warning rather than
+      # blocking the deploy; with no live copy (first deploy) the job fails.
+      # Runs after ingest because the crosswalk is checked against the fresh
+      # agency_index.json.
+      - name: ICE detainer/arrest stats
+        env:
+          BUILD_ICE_STATS: ${{ inputs.build_ice_stats || 'false' }}
+        run: |
+          case "$STAGE" in
+            prod) HOST="$WEB_DOMAIN" ;;
+            staging) HOST="$WEB_STAGING_DOMAIN" ;;
+            *) echo "Unknown stage: $STAGE" >&2; exit 1 ;;
+          esac
+          rebuild=$BUILD_ICE_STATS
+          want=$(sha256sum packages/pipeline/data/jail_agency_crosswalk.yaml | awk '{print $1}')
+          usable='const j=require("./"+process.env.OUT); process.exit(j.states ? 0 : 1)'
+          current='const j=require("./"+process.env.OUT); process.exit(j.states && Date.now() - Date.parse(j.generated_at) < 6 * 864e5 && (process.env.F !== "detainer" || j.crosswalk_sha256 === process.env.WANT) ? 0 : 1)'
+          for f in detainer arrest; do
+            out="packages/pipeline/data/${f}_stats.json"
+            url="https://$HOST/data/dist/${f}_stats.json"
+            export F="$f" OUT="$out" WANT="$want"
+            if [ "$rebuild" != "true" ] && curl -fsSL --retry 3 "$url" -o "$out" && node -e "$current"; then
+              echo "${f}_stats.json: carried forward from https://$HOST"
+            elif pnpm -F pipeline "build:${f}-stats"; then
+              echo "${f}_stats.json: rebuilt"
+            elif curl -fsSL --retry 3 "$url" -o "$out" && node -e "$usable"; then
+              echo "::warning::${f}_stats.json rebuild failed; carried the live copy forward"
+            else
+              echo "::error::${f}_stats.json rebuild failed and there is no live copy to carry"
+              exit 1
+            fi
+            test -s "$out"
+          done
 
       # ── Keep the language in step with the numbers (issue #233) ─────────
       # Data refreshes twice daily; the FULL news build is weekly, so a state's
@@ -288,6 +349,69 @@ jobs:
           done
           echo "carried $(ls "$NEWS_DIR" | wc -l) news files from https://$HOST"
 
+      # ── Press pools (#381) ───────────────────────────────────────────────
+      # Each state's pool of press articles (the list the briefs are written
+      # from, in English and Spanish) is pulled on EVERY tick: the PromptQL
+      # entrypoint behind it is plain SQL with no model call, about two minutes
+      # for all states. The MCP server's list_news reads these, so the coverage
+      # it returns stays current even where a state's prose is months old.
+      # Same shape as the summaries above: seed from the live site first, so a
+      # state the pull fails on keeps its last pool; the pull itself never
+      # fails the job (the script exits 0 and warns).
+      - name: Carry forward news pools from the live site
+        run: |
+          case "$STAGE" in
+            prod) HOST="$WEB_DOMAIN" ;;
+            staging) HOST="$WEB_STAGING_DOMAIN" ;;
+            *) echo "Unknown stage: $STAGE" >&2; exit 1 ;;
+          esac
+          POOL_DIR=packages/web/static/data/dist/news_pool
+          mkdir -p "$POOL_DIR"
+          base="https://$HOST/data/dist/news_pool"
+          if ! curl -fsSL --retry 3 "$base/index.json" -o "$POOL_DIR/index.json"; then
+            echo "no live news pools to carry forward (first deploy?) — skipping"
+            rm -f "$POOL_DIR/index.json"
+            exit 0
+          fi
+          for abbr in $(node -p "require('./$POOL_DIR/index.json').states.map(s=>s.abbr).join(' ')"); do
+            curl -fsSL --retry 3 "$base/$abbr.json" -o "$POOL_DIR/$abbr.json" \
+              || { echo "::warning::news_pool/$abbr.json missing on live site"; rm -f "$POOL_DIR/$abbr.json"; }
+          done
+          echo "carried $(ls "$POOL_DIR" | wc -l) pool files from https://$HOST"
+
+      - name: Refresh news pools
+        if: env.CODE_ONLY != 'true'
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          PQL_NEWS_URL: ${{ secrets.PQL_NEWS_URL }}
+          PQL_NEWS_TOKEN: ${{ secrets.PQL_NEWS_TOKEN }}
+        run: pnpm -F pipeline build:news-pools
+
+      # ── Current sheriffs (#446) ─────────────────────────────────────────
+      # Read from state sheriffs' associations' directories, or a state or county-
+      # association list where the sheriffs' is not public, weekly (the script skips a read
+      # less than a week old). Seeded from the live site, so a state that fails
+      # or reads short keeps its names; the step never fails the job.
+      - name: Carry forward current sheriffs from the live site
+        run: |
+          case "$STAGE" in
+            prod) HOST="$WEB_DOMAIN" ;;
+            staging) HOST="$WEB_STAGING_DOMAIN" ;;
+            *) echo "Unknown stage: $STAGE" >&2; exit 1 ;;
+          esac
+          out=packages/web/static/data/dist/current_sheriffs.json
+          curl -fsSL --retry 3 "https://$HOST/data/dist/current_sheriffs.json" -o "$out" \
+            && echo "carried current_sheriffs.json from https://$HOST" \
+            || { echo "no live current_sheriffs.json to carry forward (first deploy?)"; rm -f "$out"; }
+
+      - name: Refresh current sheriffs
+        if: env.CODE_ONLY != 'true'
+        continue-on-error: true
+        # About five minutes: Arkansas is 75 county pages, three seconds apart.
+        timeout-minutes: 8
+        run: pnpm -F pipeline build:sheriffs
+
       # Resolved gnews→publisher URLs survive across runs so each news build
       # only resolves links it hasn't seen. Saved under a per-run key below
       # (cache keys are immutable); restore-keys picks up the newest previous
@@ -301,46 +425,33 @@ jobs:
           restore-keys: gnews-cache-
 
       # Build the per-state news summaries against the PromptQL saved program.
-      # Two ways in: the weekly Monday cron / build_news dispatch rebuilds ALL
-      # states (see BUILD_NEWS above), and a daily tick rebuilds just the states
-      # whose data moved (see the detect step above, #233). Neither runs → the
-      # carry-forward above is the whole story and this step skips.
-      # Plain call — NEVER --force here: the program refreshes on its own
-      # schedule and caches server-side, so this replays the latest gathered
-      # content (the local raw cache is gitignored → empty every CI run, which
-      # is exactly the plain-call behavior we want; the script prefetches the
-      # ~2-min-each program responses concurrently). continue-on-error + the
-      # step timeout: a failure OR overrun leaves the carry-forward baseline
-      # seeded above in place instead of failing the refresh — a news outage
-      # shouldn't block a data deploy. The job-level timeout must never be what
-      # stops this step, because that cancels the whole job (deploy included).
-      # Silence is not success, though: the script exits non-zero when NOTHING
-      # built fresh, and the news-health job below turns the run red. See #234.
+      # continue-on-error + the step timeout: a failure OR overrun leaves the
+      # carry-forward baseline seeded above in place instead of failing the
+      # refresh — a news outage shouldn't block a data deploy. The job-level
+      # timeout must never be what stops this step, because that cancels the
+      # whole job (deploy included). Silence is not success, though: the script
+      # exits non-zero when more than half the states fail, and the news-health
+      # job below turns the run red. See #234.
+      # Since the cheaper composer (#381) every tick asks for EVERY state, and the
+      # composer itself decides what to write: `brief.run.json` recomposes a state
+      # only when its roster counts changed, its brief is 30 days old, it is a week
+      # old with three or more new 287(g) articles, or coverage bursts. Any other
+      # state is served from the program's cache with no model call (about 25
+      # seconds each, six at a time). So the old split between a weekly full build
+      # and a targeted one is gone: a state's prose follows its news and its
+      # numbers without anyone scheduling it. `build_news` on a dispatch now means
+      # "recompose every state regardless" (BRIEF_FORCE).
       - name: Build news summaries
         id: news
-        if: env.BUILD_NEWS == 'true' || steps.changed.outputs.states != ''
+        if: env.CODE_ONLY != 'true'
         continue-on-error: true
         timeout-minutes: 40
         env:
           PQL_NEWS_URL: ${{ secrets.PQL_NEWS_URL }}
           PQL_NEWS_TOKEN: ${{ secrets.PQL_NEWS_TOKEN }}
-          CHANGED_STATES: ${{ steps.changed.outputs.states }}
-        run: |
-          if [ "$BUILD_NEWS" = 'true' ]; then
-            echo "Full rebuild (weekly cron or build_news dispatch) — all states."
-            pnpm news
-          elif [ -n "$CHANGED_STATES" ]; then
-            echo "Targeted refresh — data changed in: $CHANGED_STATES"
-            # Unquoted on purpose: the list is a space-separated argv for the
-            # script (abbrs only — diff:states filters to states.ts).
-            pnpm news $CHANGED_STATES
-          else
-            # Unreachable via the `if` above, and it must stay that way: a bare
-            # `pnpm news` means ALL 53 states, so an empty variable silently
-            # becoming a full build is exactly the fallthrough to refuse.
-            echo "::error title=Empty state list::Reached the news build with nothing to build."
-            exit 1
-          fi
+          BRIEF_ENTRYPOINT: brief.run.json
+          BRIEF_FORCE: ${{ env.BUILD_NEWS }}
+        run: pnpm news
 
       # always() + hashFiles guard: save whatever resolved even when the build
       # failed partway (the script persists after each state), but skip cleanly
@@ -448,6 +559,48 @@ jobs:
           fi
           echo "commit: local=$local_commit remote=$remote_commit"
           [ "$local_commit" != "$remote_commit" ] && code_changed=true
+          # ICE stats: a site-only change like news — nothing in the bake or
+          # the social post reads them. Carried-forward copies hash equal.
+          stats_changed=false
+          # generated_at moves on every rebuild; it isn't a data change.
+          stat_hash() {
+            node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1]));delete j.generated_at;process.stdout.write(JSON.stringify(j))' "$1" | sha256sum | awk '{print $1}'
+          }
+          for f in detainer_stats arrest_stats; do
+            local_hash=$(stat_hash "packages/pipeline/data/$f.json")
+            if curl -fsSL --retry 3 "https://$HOST/data/dist/$f.json" -o /tmp/remote.json; then
+              remote_hash=$(stat_hash /tmp/remote.json)
+            else
+              remote_hash=missing
+            fi
+            echo "$f: local=$local_hash remote=$remote_hash"
+            [ "$local_hash" != "$remote_hash" ] && stats_changed=true
+          done
+          # Press pools: site-only, like news. Compared by each state's
+          # fingerprint (its article ids), not by the day it was pulled, so a
+          # tick with no new articles anywhere deploys nothing.
+          pools_changed=false
+          pool_index=packages/web/static/data/dist/news_pool/index.json
+          pool_prints='process.stdout.write(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).states.map(s=>[s.abbr,s.fingerprint])))'
+          if [ -f "$pool_index" ]; then
+            local_pools=$(node -e "$pool_prints" "$pool_index" 2>/dev/null || echo local-unreadable)
+            if curl -fsSL --retry 3 "https://$HOST/data/dist/news_pool/index.json" -o /tmp/pool-index.json; then
+              remote_pools=$(node -e "$pool_prints" /tmp/pool-index.json 2>/dev/null || echo remote-unreadable)
+            else
+              remote_pools=remote-missing
+            fi
+            [ "$local_pools" != "$remote_pools" ] && pools_changed=true
+            echo "news pools: changed=$pools_changed"
+          fi
+          # Current sheriffs ride the same site-only deploy, compared by fingerprint (names, not read dates).
+          sheriffs=packages/web/static/data/dist/current_sheriffs.json
+          if [ -f "$sheriffs" ]; then
+            print_fp='process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).fingerprint)'
+            local_sh=$(node -e "$print_fp" "$sheriffs" 2>/dev/null || echo local-unreadable)
+            remote_sh=$(curl -fsSL --retry 3 "https://$HOST/data/dist/current_sheriffs.json" 2>/dev/null | node -e "$print_fp" /dev/stdin 2>/dev/null || echo remote-missing)
+            [ "$local_sh" != "$remote_sh" ] && pools_changed=true
+            echo "current sheriffs: local=$local_sh remote=$remote_sh"
+          fi
           if [ "$FORCE" = "true" ]; then
             echo "force=true → full deploy regardless of change gate"
             data_changed=true
@@ -455,7 +608,9 @@ jobs:
           echo "data_changed=$data_changed" >> "$GITHUB_OUTPUT"
           echo "news_changed=$news_changed" >> "$GITHUB_OUTPUT"
           echo "code_changed=$code_changed" >> "$GITHUB_OUTPUT"
-          echo "### Data refresh ($STAGE): data_changed=$data_changed news_changed=$news_changed code_changed=$code_changed" >> "$GITHUB_STEP_SUMMARY"
+          echo "stats_changed=$stats_changed" >> "$GITHUB_OUTPUT"
+          echo "pools_changed=$pools_changed" >> "$GITHUB_OUTPUT"
+          echo "### Data refresh ($STAGE): data_changed=$data_changed news_changed=$news_changed code_changed=$code_changed stats_changed=$stats_changed pools_changed=$pools_changed" >> "$GITHUB_STEP_SUMMARY"
 
       # Expose the ICE release date (latest snapshot) for the social caption.
       - name: Read snapshot date
@@ -519,10 +674,10 @@ jobs:
       # change goes live, skipping the (slow, data-driven) video/OG bake and the
       # social release — nothing in either reads news, and a code change is not
       # something to announce.
-      - name: Deploy site only (news- or code-only change)
+      - name: Deploy site only (news-, code-, ICE-stats- or press-pool-only change)
         if: >-
           steps.gate.outputs.data_changed != 'true' &&
-          (steps.gate.outputs.news_changed == 'true' || steps.gate.outputs.code_changed == 'true')
+          (steps.gate.outputs.news_changed == 'true' || steps.gate.outputs.code_changed == 'true' || steps.gate.outputs.stats_changed == 'true' || steps.gate.outputs.pools_changed == 'true')
         run: pnpm "deploy:${STAGE}"
 
       - name: Summary
@@ -531,27 +686,32 @@ jobs:
           DATA_CHANGED: ${{ steps.gate.outputs.data_changed }}
           NEWS_CHANGED: ${{ steps.gate.outputs.news_changed }}
           CODE_CHANGED: ${{ steps.gate.outputs.code_changed }}
+          STATS_CHANGED: ${{ steps.gate.outputs.stats_changed }}
+          POOLS_CHANGED: ${{ steps.gate.outputs.pools_changed }}
           NEWS_FAILED: ${{ steps.news_health.outputs.news_failed }}
           CHANGED_STATES: ${{ steps.changed.outputs.states }}
           CHANGED_OUTCOME: ${{ steps.changed.outcome }}
         run: |
           if [ "$DATA_CHANGED" = "true" ]; then
             echo "Deployed $STAGE and refreshed map video + OG cards." >> "$GITHUB_STEP_SUMMARY"
-          elif [ "$NEWS_CHANGED" = "true" ] || [ "$CODE_CHANGED" = "true" ]; then
-            what=$([ "$NEWS_CHANGED" = "true" ] && echo "News" || echo "Code")
-            [ "$NEWS_CHANGED" = "true" ] && [ "$CODE_CHANGED" = "true" ] && what="News + code"
-            echo "$what change — deployed $STAGE without re-baking assets or posting social." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$NEWS_CHANGED" = "true" ] || [ "$CODE_CHANGED" = "true" ] || [ "$STATS_CHANGED" = "true" ] || [ "$POOLS_CHANGED" = "true" ]; then
+            what=""
+            [ "$NEWS_CHANGED" = "true" ] && what="${what:+$what + }news"
+            [ "$CODE_CHANGED" = "true" ] && what="${what:+$what + }code"
+            [ "$STATS_CHANGED" = "true" ] && what="${what:+$what + }ICE stats"
+            [ "$POOLS_CHANGED" = "true" ] && what="${what:+$what + }press pools"
+            echo "Change in $what — deployed $STAGE without re-baking assets or posting social." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "No change in the upstream snapshot or the codebase — nothing deployed." >> "$GITHUB_STEP_SUMMARY"
           fi
-          if [ "$BUILD_NEWS" != "true" ] && [ -n "$CHANGED_STATES" ]; then
-            echo "Refreshed news for the states whose data moved: \`$CHANGED_STATES\` (#233)." >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$CHANGED_STATES" ]; then
+            echo "Roster data moved in: \`$CHANGED_STATES\`. Their briefs were asked to recompose, since the composer rewrites a state whose roster counts changed (#233, #381)." >> "$GITHUB_STEP_SUMMARY"
           fi
           # A broken detector doesn't fail the run — news is never worth blocking
           # a data deploy — but it doesn't get to pass quietly either (#234).
           if [ "$CHANGED_OUTCOME" = "failure" ]; then
-            echo "::warning title=Per-state news sync skipped::Couldn't determine which states changed; no targeted news refresh ran (#233)."
-            echo "⚠️ Couldn't work out which states' data changed, so no targeted news refresh ran this tick — any state that moved is serving its previous language until Monday's full build. See the \"Detect data-changed states\" step." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Per-state news sync skipped::Couldn't determine which states changed; the summary cannot name them (#233)."
+            echo "⚠️ Couldn't work out which states' data changed, so this summary cannot name them. Every state's brief was still asked for; the composer rewrites any whose roster counts changed. See the \"Detect data-changed states\" step." >> "$GITHUB_STEP_SUMMARY"
           fi
           # Never let the deploy verdict imply the news build was healthy (#234).
           if [ "$NEWS_FAILED" = "true" ]; then
@@ -669,3 +829,17 @@ jobs:
             --lang=en --youtube-id "${{ steps.yt.outputs.youtube_id }}" \
             --archive-en "${{ needs.refresh.outputs.map_trend_archive_en }}" \
             --archive-es "${{ needs.refresh.outputs.map_trend_archive_es }}"
+
+  # ── The week's-signings Reel (#351) ───────────────────────────────────────
+  # After every data deploy; post-reel.yml acts only on an ICE update not yet
+  # handled, so a code-only re-bake of the same release is a no-op. `auto`
+  # lets the REEL_AUTOPOST variable choose between posting and emailing; a
+  # `dry-run` dispatch prints the plan only.
+  post-reel:
+    needs: refresh
+    if: needs.refresh.outputs.data_changed == 'true'
+    uses: ./.github/workflows/post-reel.yml
+    with:
+      stage: ${{ inputs.stage || 'prod' }}
+      mode: ${{ inputs.post_social == 'dry-run' && 'dry-run' || 'auto' }}
+    secrets: inherit

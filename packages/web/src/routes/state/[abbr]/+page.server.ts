@@ -4,7 +4,12 @@ import type { Agency, StateMeta } from "../../+page.server";
 import { buildTimeline, type TimelinePoint } from "$lib/timeline";
 import { MODEL_SLUG } from "$lib/colors";
 import { getLocale } from "$lib/paraglide/runtime";
+import type { ArrestStats, ArrestStatsFile, DataSpan, DetainerStats, DetainerStatsFile } from "$lib/ddpStats";
+import type { CountyVotesFile, SheriffElectionsFile, StateElections } from "$lib/elections";
+import { SHOW_ELECTIONS } from "$lib/features";
 import { readStaticData } from "$lib/server/staticData";
+import { interstates } from "$lib/server/interstates";
+import type { StateShare } from "$lib/interstates/model";
 
 export type TrendSeries = { jail: number[]; taskforce: number[]; wso: number[] };
 
@@ -33,6 +38,22 @@ export type StatePageData = {
   trend: Record<string, TrendSeries>;
   news: StateNews | null;
   legislation: NewsLegislation | null;
+  // Only while SHOW_ELECTIONS is on.
+  elections: StateElections | null;
+  detainerStats: StateDetainerStats | null;
+  arrestStats: ArrestStats | null;
+  detainerSpan: DataSpan;
+  arrestSpan: DataSpan;
+  // This state's interstate coverage (#399); null for a state with no interstate in the lower 48.
+  interstates: StateShare | null;
+};
+
+// State counts come straight from the state field of the Deportation Data
+// Project tables (see build-detainer-stats.ts / build-arrest-stats.ts), so they
+// include records that name no agency. topAgencies lists only jails that
+// data/jail_agency_crosswalk.yaml ties to a roster agency.
+export type StateDetainerStats = DetainerStats & {
+  topAgencies: Array<{ slug: string; name: string; total: number }>;
 };
 
 // The news program emits a short TL;DR plus the full statewide narrative, in
@@ -165,7 +186,7 @@ export const load = async ({ params }): Promise<StatePageData> => {
   const stateName = NAVIGABLE_STATES[abbr];
   if (!stateName) throw error(404, `No state page for: ${abbr}`);
 
-  const [allAgencies, stateMetaArr, terminatedRaw, pendingRaw, newsRaw, legislationByState] = await Promise.all([
+  const [allAgencies, stateMetaArr, terminatedRaw, pendingRaw, newsRaw, legislationByState, countyVotes, sheriffElections, detainerFile, arrestFile, interstateData] = await Promise.all([
     readStaticData<Agency[]>("agency_index.json"),
     readStaticData<StateMeta[]>("state_meta.json").then((v) => v ?? []),
     readStaticData<Agency[]>("terminated_agencies.json").then((v) => v ?? []),
@@ -174,11 +195,34 @@ export const load = async ({ params }): Promise<StatePageData> => {
     readStaticData<Agency[]>("pending_agencies.json").then((v) => v ?? []),
     readStaticData<NewsFile>(`news/${abbr}.json`),
     readStaticData<Record<string, NewsLegislation>>("legislation_stance.json").then((v) => v ?? {}),
+    SHOW_ELECTIONS ? readStaticData<CountyVotesFile>("county_votes_2024.json") : null,
+    SHOW_ELECTIONS ? readStaticData<SheriffElectionsFile>("sheriff_elections_2026.json") : null,
+    readStaticData<DetainerStatsFile>("detainer_stats.json"),
+    readStaticData<ArrestStatsFile>("arrest_stats.json"),
+    interstates(),
   ]);
   if (!allAgencies) throw error(503, "Data unavailable");
+  if (SHOW_ELECTIONS && (!countyVotes || !sheriffElections)) throw error(503, "Election data unavailable");
   // No agency-count gate: non-participating states get a page too (an empty-state
   // plus their news summary). Only abbrs outside NAVIGABLE_STATES 404 (above).
   const agencies = allAgencies.filter((a) => a.state === abbr);
+
+  // copy-static-data fails the build without these files, so a missing one should
+  // surface, not render a state with silently no counts.
+  if (!detainerFile || !arrestFile) throw error(503, "ICE data unavailable");
+
+  const stateDetainers = detainerFile.states[abbr];
+  let detainerStats: StateDetainerStats | null = null;
+  if (stateDetainers) {
+    const nameBySlug = new Map([...agencies, ...terminatedRaw.filter((a) => a.state === abbr)].map((a) => [a.slug, a.name]));
+    const topAgencies = [...nameBySlug]
+      .filter(([slug]) => detainerFile.agencies[slug])
+      .map(([slug, name]) => ({ slug, name, total: detainerFile.agencies[slug].total }))
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 10);
+    detainerStats = { ...stateDetainers, topAgencies };
+  }
+  const arrestStats: ArrestStats | null = arrestFile.states[abbr] ?? null;
 
   const stateMeta = stateMetaArr.find((s) => s.state === abbr) ?? null;
 
@@ -278,6 +322,37 @@ export const load = async ({ params }): Promise<StatePageData> => {
     return out;
   };
 
+  let elections: StateElections | null = null;
+  if (countyVotes && sheriffElections) {
+    let inTrump = 0;
+    let inHarris = 0;
+    let withResult = 0;
+    for (const a of agencies) {
+      const vote = a.county_fips ? countyVotes.counties[a.county_fips] : undefined;
+      if (!vote) continue;
+      withResult++;
+      if (vote.trump > vote.harris) inTrump++;
+      else if (vote.harris > vote.trump) inHarris++;
+    }
+    // The county's race where the agency has a county; a sheriff's office without one keeps its own.
+    const races: StateElections["races"] = {};
+    for (const a of agencies) {
+      const e = (a.county_fips && sheriffElections.counties[a.county_fips]?.election) || sheriffElections.agencies[a.slug];
+      if (e && (e.status === "on_ballot" || e.status === "special" || e.status === "decided")) races[a.slug] = { status: e.status, date: e.date };
+    }
+    if (withResult > 0 || Object.keys(races).length > 0) {
+      elections = {
+        agenciesInTrumpCounties: inTrump,
+        agenciesInHarrisCounties: inHarris,
+        agenciesWithResult: withResult,
+        agencyCount: agencies.length,
+        races,
+        voteSource: countyVotes.source,
+        sheriffSource: sheriffElections.source,
+      };
+    }
+  }
+
   // Pass the state roster so the news table can link named agencies to their pages.
   const news = pickNews(newsRaw, agencies.map((a) => ({ name: a.name, slug: a.slug })));
 
@@ -304,5 +379,11 @@ export const load = async ({ params }): Promise<StatePageData> => {
     trend: { "": sampleMonthly(stateForTrend) },
     news,
     legislation: legislationByState[abbr] ?? null,
+    elections,
+    detainerStats,
+    arrestStats,
+    detainerSpan: { first_date: detainerFile.first_date, last_date: detainerFile.last_date },
+    arrestSpan: { first_date: arrestFile.first_date, last_date: arrestFile.last_date },
+    interstates: interstateData?.states[abbr] ?? null,
   };
 };

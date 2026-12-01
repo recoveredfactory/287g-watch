@@ -70,6 +70,23 @@
     return href.length > 1 ? href.replace(/\/$/, "") : href;
   }
 
+  // Phones: the nav is one sideways-scrolling row, so bring the current
+  // page's link into view (e.g. Downloads, at the far end). Runs on load and
+  // on every navigation; desktop rows don't overflow, so it's a no-op there.
+  function scrollActiveIntoView(node: HTMLElement, _path: string) {
+    const reveal = () => {
+      const a = node.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!a || node.scrollWidth <= node.clientWidth) return;
+      const left = a.offsetLeft - node.offsetLeft;
+      const right = left + a.offsetWidth;
+      if (left < node.scrollLeft || right > node.scrollLeft + node.clientWidth - 40) {
+        node.scrollLeft = Math.max(0, left - 16);
+      }
+    };
+    requestAnimationFrame(reveal);
+    return { update: () => requestAnimationFrame(reveal) };
+  }
+
   // Active-tab matcher for the header nav. "/" only matches the home page
   // exactly; other paths match the page itself plus any nested route.
   const isNavActive = (href: string, current: string): boolean =>
@@ -88,13 +105,17 @@
 
   // No expiry date on purpose: the previous promo's timer lapsed silently and
   // left this slot dark for a month.
-  const DAYBOOK_PROMO_KEY = "rf-daybook-promo-dismissed-v1";
-  $: daybookPromoHref = `https://immigrationdaybook.com/${locale}`;
-  let daybookPromoVisible = false;
+  // The strip promotes the interstates map (David 11/20), in place of the
+  // Immigration Daybook promo (daybook_promo_* keys kept for its return).
+  // Hidden on the map page itself.
+  const PROMO_KEY = "rf-interstates-promo-dismissed-v1";
+  $: promoHref = localizeHref("/interstates");
+  $: onPromoPage = basePath === "/interstates";
+  let promoVisible = false;
 
   onMount(() => {
-    daybookPromoVisible = !sessionStorage.getItem(DAYBOOK_PROMO_KEY);
-    if (daybookPromoVisible) trackConversion("daybook_promo_impression");
+    promoVisible = !sessionStorage.getItem(PROMO_KEY);
+    if (promoVisible && !onPromoPage) trackConversion("interstates_promo_impression");
 
     if (localStorage.getItem(MISMATCH_KEY)) return;
     if (hasLocaleCookie()) return; // user has already expressed a preference
@@ -111,10 +132,10 @@
     } catch {}
   }
 
-  function dismissDaybookPromo() {
-    daybookPromoVisible = false;
+  function dismissPromo() {
+    promoVisible = false;
     try {
-      sessionStorage.setItem(DAYBOOK_PROMO_KEY, "1");
+      sessionStorage.setItem(PROMO_KEY, "1");
     } catch {}
   }
 </script>
@@ -199,28 +220,26 @@
       {/if}
     </div>
   {/if}
-  {#if daybookPromoVisible && !isVideoRoute}
+  {#if promoVisible && !onPromoPage && !isVideoRoute}
     <div
       class="flex items-center justify-center gap-2 px-4 py-2 text-center text-sm text-white sm:gap-3"
       style="background-color: #2c2c2c;"
       role="region"
-      aria-label={m.daybook_promo_aria()}
+      aria-label={m.interstates_promo_aria()}
     >
       <a
-        href={daybookPromoHref}
-        target="_blank"
-        rel="noreferrer"
-        on:click={() => trackConversion("daybook_promo_click")}
+        href={promoHref}
+        on:click={() => trackConversion("interstates_promo_click")}
         class="text-white no-underline hover:no-underline"
       >
-        <span class="text-white/85">{m.daybook_promo_text()}</span>
+        <span class="text-white/85">{m.interstates_promo_text()}</span>
         <span
           class="ml-1.5 whitespace-nowrap font-semibold underline decoration-2 underline-offset-4"
           style="text-decoration-color: #BE6079;"
-        >{m.daybook_promo_cta()} →</span>
+        >{m.interstates_promo_cta()} →</span>
       </a>
       <button
-        on:click={dismissDaybookPromo}
+        on:click={dismissPromo}
         aria-label={m.rf_banner_dismiss()}
         class="-my-2 flex h-11 w-11 shrink-0 items-center justify-center rounded text-white/50 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
       >
@@ -264,9 +283,15 @@
           <LanguageSwitcher {hrefFor} extraClass="ml-auto pl-4 sm:hidden" />
         </div>
 
-        <!-- Row 2 on mobile / middle+right on desktop -->
-        <div class="mt-2.5 flex flex-wrap items-center gap-y-1.5 sm:mt-0 sm:flex-1">
-          <nav class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm font-semibold sm:ml-4 sm:gap-x-4 lg:ml-8 lg:gap-x-5">
+        <!-- Row 2 on mobile / middle+right on desktop. On phones the links
+             sit in one row that scrolls sideways, edge to edge (-mx-4), with
+             the right edge faded to say there is more; the active link is
+             scrolled into view. From sm up it is the plain desktop row. -->
+        <div class="-mx-4 mt-2 flex items-center sm:mx-0 sm:mt-0 sm:flex-1 sm:flex-wrap sm:gap-y-1.5">
+          <nav
+            use:scrollActiveIntoView={basePath}
+            class="flex min-w-0 flex-nowrap items-center gap-x-5 overflow-x-auto whitespace-nowrap py-1 pl-4 pr-10 text-sm font-semibold [mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] [scrollbar-width:none] sm:ml-4 sm:flex-wrap sm:gap-x-4 sm:gap-y-1.5 sm:overflow-visible sm:p-0 sm:[mask-image:none] lg:ml-8 lg:gap-x-5 [&::-webkit-scrollbar]:hidden"
+          >
             <a
               href={localizeHref("/states")}
               class="no-underline {isNavActive('/states', basePath) ? 'text-ink-900 underline underline-offset-4 decoration-2' : 'text-ink-700 hover:text-ink-900'}"
@@ -277,6 +302,11 @@
               class="no-underline {isNavActive('/timeline', basePath) ? 'text-ink-900 underline underline-offset-4 decoration-2' : 'text-ink-700 hover:text-ink-900'}"
               aria-current={isNavActive('/timeline', basePath) ? 'page' : undefined}
             >{m.nav_timeline()}</a>
+            <a
+              href={localizeHref("/interstates")}
+              class="no-underline {isNavActive('/interstates', basePath) ? 'text-ink-900 underline underline-offset-4 decoration-2' : 'text-ink-700 hover:text-ink-900'}"
+              aria-current={isNavActive('/interstates', basePath) ? 'page' : undefined}
+            >{m.nav_interstates()}</a>
             <a
               href={localizeHref("/glossary")}
               class="no-underline {isNavActive('/glossary', basePath) ? 'text-ink-900 underline underline-offset-4 decoration-2' : 'text-ink-700 hover:text-ink-900'}"
@@ -292,6 +322,11 @@
               class="no-underline {isNavActive('/downloads', basePath) ? 'text-ink-900 underline underline-offset-4 decoration-2' : 'text-ink-700 hover:text-ink-900'}"
               aria-current={isNavActive('/downloads', basePath) ? 'page' : undefined}
             >{m.nav_downloads()}</a>
+            <a
+              href={localizeHref("/connect")}
+              class="no-underline {isNavActive('/connect', basePath) ? 'text-ink-900 underline underline-offset-4 decoration-2' : 'text-ink-700 hover:text-ink-900'}"
+              aria-current={isNavActive('/connect', basePath) ? 'page' : undefined}
+            >{m.nav_connect()}</a>
           </nav>
           <LanguageSwitcher {hrefFor} extraClass="ml-auto hidden border-l border-paper-200 pl-5 sm:flex" />
         </div>
@@ -326,15 +361,19 @@
         <span class="mx-1.5 text-ink-500">·</span>
         <a href={localizeHref("/timeline")} class="text-ink-700 hover:text-ink-900">{m.nav_timeline()}</a>
         <span class="mx-1.5 text-ink-500">·</span>
+        <a href={localizeHref("/interstates")} class="text-ink-700 hover:text-ink-900">{m.nav_interstates()}</a>
+        <span class="mx-1.5 text-ink-500">·</span>
         <a href={localizeHref("/glossary")} class="text-ink-700 hover:text-ink-900">{m.nav_glossary()}</a>
         <span class="mx-1.5 text-ink-500">·</span>
         <a href={localizeHref("/about")} class="text-ink-700 hover:text-ink-900">{m.footer_about()}</a>
         <span class="mx-1.5 text-ink-500">·</span>
         <a href={localizeHref("/downloads")} class="text-ink-700 hover:text-ink-900">{m.nav_downloads()}</a>
+        <span class="mx-1.5 text-ink-500">·</span>
+        <a href={localizeHref("/connect")} class="text-ink-700 hover:text-ink-900">{m.nav_connect()}</a>
       </p>
       <p class="text-xs" style="color: var(--color-ink-500);">
         {m.footer_credit_prefix()}
-        <a href="https://vsr.recoveredfactory.net/en" target="_blank" rel="noreferrer" class="hover:text-ink-900" style="color: var(--color-ink-700);">{m.footer_credit_org_name()}</a>.
+        <a href={`https://recoveredfactory.net/${locale}`} target="_blank" rel="noreferrer" class="hover:text-ink-900" style="color: var(--color-ink-700);">{m.footer_credit_org_name()}</a>.
         {m.footer_credit_suffix()}
       </p>
       <p class="text-xs" style="color: var(--color-ink-500);">

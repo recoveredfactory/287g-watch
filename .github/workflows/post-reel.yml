@@ -1,0 +1,112 @@
+name: Post the new-agencies Reel
+
+# The week's-signings Reel (#351). data-refresh calls this after every data
+# deploy (mode `auto`); dispatch it by hand to test, repost, or post a release
+# the cron only emailed. post-new-agencies-reel.mjs does the gating: it acts
+# only on an ICE update not yet handled, per platform and language, unless
+# `repost`. See docs/SOCIAL_UPLOAD.md.
+on:
+  workflow_call:
+    inputs:
+      stage:
+        type: string
+        default: prod
+      mode:
+        type: string
+        default: auto
+      only:
+        type: string
+        default: both
+      lang:
+        type: string
+        default: both
+      repost:
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      stage:
+        type: choice
+        options: [prod, staging]
+        default: prod
+      mode:
+        description: "dry-run: print the plan. email: send it for a manual post. post: post it now."
+        type: choice
+        options: [dry-run, email, post]
+        default: dry-run
+      only:
+        description: Platform
+        type: choice
+        options: [both, instagram, youtube]
+        default: both
+      lang:
+        description: Language
+        type: choice
+        options: [both, en, es]
+        default: both
+      repost:
+        description: Ignore the record (post the current release again)
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write # OIDC: `sst shell` resolves the MapArchive bucket; writes the record
+  contents: read
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    # Up to four posts, each with up to ~8 min of Instagram processing.
+    timeout-minutes: 40
+    environment: ${{ inputs.stage }}
+    env:
+      STAGE: ${{ inputs.stage }}
+      NOTIFY_EMAIL_FROM: ${{ vars.NOTIFY_EMAIL_FROM }}
+      NOTIFY_EMAIL_TO: ${{ vars.NOTIFY_EMAIL_TO }}
+      WEB_DOMAIN: ${{ vars.WEB_DOMAIN }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      # The Instagram token is the Daybook's Meta system user (it posts to
+      # @recoveredfactory); INSTAGRAM_APP_SECRET must be that same app's secret
+      # or appsecret_proof fails. YouTube reuses the channel's existing secrets.
+      - name: Post, email, or print the plan
+        env:
+          INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+          INSTAGRAM_APP_SECRET: ${{ secrets.INSTAGRAM_APP_SECRET }}
+          INSTAGRAM_USER_ID: ${{ secrets.INSTAGRAM_USER_ID || vars.INSTAGRAM_USER_ID }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          REEL_AUTOPOST: ${{ vars.REEL_AUTOPOST }}
+          MODE: ${{ inputs.mode }}
+          ONLY: ${{ inputs.only }}
+          ONE_LANG: ${{ inputs.lang }}
+          REPOST: ${{ inputs.repost }}
+        run: |
+          case "$MODE" in
+            auto) FLAG="--notify-only"; [ "$REEL_AUTOPOST" = "true" ] && FLAG="--confirm" ;;
+            post) FLAG="--confirm" ;;
+            email) FLAG="--notify-only" ;;
+            *) FLAG="" ;;
+          esac
+          ARGS="$FLAG"
+          [ -n "$ONLY" ] && [ "$ONLY" != "both" ] && ARGS="$ARGS --only $ONLY"
+          [ -n "$ONE_LANG" ] && [ "$ONE_LANG" != "both" ] && ARGS="$ARGS --lang $ONE_LANG"
+          [ "$REPOST" = "true" ] && ARGS="$ARGS --repost"
+          echo "mode=$MODE REEL_AUTOPOST=${REEL_AUTOPOST:-unset} → ${ARGS:-(dry run)}"
+          pnpm "social:reel:${STAGE}" -- $ARGS

@@ -5,7 +5,7 @@
 // Pipeline:
 //   playwright   → load the live homepage, strip chrome, inject a title bar
 //                  and swap the count-overlay label so the clip reads as
-//                  "active 287(g) agreements" when shared standalone
+//                  "agencies with 287(g) agreements" when shared standalone
 //   frame-step   → drive cursorIdx via window.__setCursor(idx), screenshot
 //                  the map section once per frame (rAF is not used; we don't
 //                  rely on wall-clock to pace frames)
@@ -48,8 +48,8 @@ const argValue = (flag) => {
 // bake. Point --url at the matching locale (…/en or …/es).
 const LANG = argValue("--lang") ?? "en";
 const STRINGS_BY_LANG = {
-  en: { title: "Active 287(g) agreements", countLabel: "active 287(g) agreements", popLabel: "Pop. covered", dataAsOf: "Data as of", cardWidth: "32rem" },
-  es: { title: "Acuerdos 287(g) activos", countLabel: "acuerdos 287(g) activos", popLabel: "Pob. cubierta", dataAsOf: "Datos al", cardWidth: "37rem" },
+  en: { title: "Active 287(g) agreements", countLabel: "agencies with 287(g) agreements", popLabel: "Pop. covered", dataAsOf: "Data as of", cardWidth: "32rem" },
+  es: { title: "Acuerdos 287(g) activos", countLabel: "agencias con acuerdos 287(g)", popLabel: "Pob. cubierta", dataAsOf: "Datos al", cardWidth: "37rem" },
 };
 const STRINGS = STRINGS_BY_LANG[LANG] ?? STRINGS_BY_LANG.en;
 
@@ -69,7 +69,9 @@ const VIEWPORT_W = Number(argValue("--width") ?? 1080);
 // roughly 1.65:1, so 1080×750 has only a thin band of dark above/below for
 // the count card and the legend's breathing room.
 const MAP_HEIGHT = Number(argValue("--map-height") ?? 780);
-const VIEWPORT_H = Number(argValue("--height") ?? MAP_HEIGHT + 200);
+// Room for the title bar: the clip is cut against the viewport, so a short one
+// silently crops the bottom of the map (the count card and the provenance).
+const VIEWPORT_H = Number(argValue("--height") ?? MAP_HEIGHT + 300);
 const KEEP_FRAMES = args.includes("--keep-frames");
 const SKIP_FRAMES = args.includes("--skip-frames");
 // --still: snapshot just the final frame to map-<lang>.png and skip the video
@@ -191,7 +193,7 @@ if (!SKIP_FRAMES) {
     });
 
     // Pull the legend out of the heading row so we can re-mount it inside the
-    // dark title bar (right-aligned). The heading row has the h2 in one child
+    // title bar (right-aligned). The heading row has the h2 in one child
     // div and the legend in the sibling — detach the legend, then drop the
     // whole heading wrapper (mx-auto.max-w-6xl div, NOT the section).
     const headingFlexRow =
@@ -205,9 +207,9 @@ if (!SKIP_FRAMES) {
     const headerWrapper = headingFlexRow?.parentElement;
     if (headerWrapper && headerWrapper !== mapSection) headerWrapper.remove();
 
-    // Recolor the legend for the dark bar.
+    // Colors come from the site's own tokens so the video follows the palette. #336
     if (legendBlock) {
-      legendBlock.style.color = "#e2e8f0";
+      legendBlock.style.color = "var(--color-ink-700)";
       legendBlock.style.alignItems = "flex-end";
       legendBlock.style.textAlign = "right";
       // Push each legend row (model swatches, size circles) hard to the right
@@ -218,21 +220,21 @@ if (!SKIP_FRAMES) {
       legendBlock.querySelectorAll("span").forEach((s) => {
         // Don't touch the colored swatches (they have inline background style).
         if (!s.style.background) {
-          s.style.color = "#e2e8f0";
+          s.style.color = "var(--color-ink-700)";
         }
       });
-      // The size-circles use bg-slate-400 — bump to a lighter shade so the
-      // circles read on black.
-      legendBlock.querySelectorAll("span.bg-slate-400").forEach((s) => {
-        s.style.background = "#94a3b8";
+      // The model names are links on the page; a dotted underline reads as a
+      // link in a video.
+      legendBlock.querySelectorAll("*").forEach((el) => {
+        el.style.textDecorationLine = "none";
       });
     }
 
     // Swap count overlay label so the running counter is self-explanatory,
-    // and widen / wrap the card so "active 287(g) agreements" doesn't
+    // and widen / wrap the card so "agencies with 287(g) agreements" doesn't
     // overflow on top of "Pop. covered". Bump type sizes for video legibility.
     // Move the counter/month block to the lower-LEFT (over Alaska's inset —
-    // fine for now); brand + watermark stay lower-right, so no collision. Month
+    // fine for now); the provenance watermark stays lower-right, so no collision. Month
     // goes ABOVE the card — count-date is a sibling AFTER the card in the
     // overlay, so reorder it to the front.
     mapSection.querySelectorAll(".count-overlay").forEach((el) => {
@@ -253,13 +255,11 @@ if (!SKIP_FRAMES) {
     mapSection.querySelectorAll(".count-number").forEach((el) => {
       el.style.fontSize = "4.2rem";
     });
-    mapSection.querySelectorAll(".count-label").forEach((el) => {
-      const txt = (el.textContent ?? "").trim();
-      if (txt === "agencies") {
-        el.textContent = strings.countLabel;
-      } else if (txt === "Pop. covered") {
-        el.textContent = strings.popLabel;
-      }
+    // By position, not text: the page's labels are localized, so matching the
+    // English text left every es cut with the page's own labels. #337
+    const stampedLabels = [strings.countLabel, strings.popLabel];
+    mapSection.querySelectorAll(".count-label").forEach((el, i) => {
+      if (stampedLabels[i]) el.textContent = stampedLabels[i];
       el.style.whiteSpace = "normal";
       el.style.lineHeight = "1.15";
       el.style.minHeight = "2em"; // keep both stats vertically aligned
@@ -271,6 +271,8 @@ if (!SKIP_FRAMES) {
       el.style.fontSize = "1.7rem";
       el.style.fontWeight = "700";
       el.style.margin = "0 0 0.55rem";
+      el.style.color = "var(--color-ink-900)";
+      el.style.textShadow = "none";
     });
 
     // Build the title bar: 287(g) Watch eyebrow + headline on the left,
@@ -280,9 +282,9 @@ if (!SKIP_FRAMES) {
     const bar = document.createElement("div");
     bar.setAttribute("data-bake-title", "");
     bar.style.cssText = [
-      "background: #0c1117",
-      "color: #ffffff",
-      "padding: 14px 30px 12px",
+      "background: #BFC6CF", // NationalMap's C.bg, so the bar reads as part of the map
+      "color: var(--color-ink-900)",
+      "padding: 18px 30px 16px",
       "display: flex",
       "align-items: center",
       "justify-content: space-between",
@@ -292,10 +294,8 @@ if (!SKIP_FRAMES) {
     ].join(";");
     const titleCol = document.createElement("div");
     titleCol.style.cssText = "display:flex;flex-direction:column;gap:3px;";
-    // No eyebrow — the "287(g) Watch" brand moves to the lower-right (above the
-    // watermark). Headline ~25% bigger.
     titleCol.innerHTML = `
-      <div style="font-family:'Bitter',Georgia,serif;font-size:65px;font-weight:700;line-height:1.06;color:#ffffff;">${strings.title}</div>
+      <div style="font-family:'Bitter',Georgia,serif;font-size:65px;font-weight:700;line-height:1.06;color:var(--color-ink-900);">${strings.title}</div>
     `;
     bar.appendChild(titleCol);
     if (legendBlock) {
@@ -324,10 +324,8 @@ if (!SKIP_FRAMES) {
     const targetH = window.__BAKE_MAP_HEIGHT__ ?? 1010;
     mapDiv.style.setProperty("height", `${targetH}px`, "important");
 
-    // Provenance watermark, anchored to the map div's bottom-right corner
-    // (mapDiv is position:relative). Two muted lines with a soft shadow so
-    // they hold up over both dark ocean and the lighter landmass as the
-    // cursor sweeps. pointer-events:none keeps it inert.
+    // Wordmark + provenance, anchored to the map div's bottom-right corner
+    // (mapDiv is position:relative). The wordmark is set like the site header's.
     const wm = document.createElement("div");
     wm.setAttribute("data-bake-watermark", "");
     wm.style.cssText = [
@@ -339,12 +337,11 @@ if (!SKIP_FRAMES) {
       "line-height: 1.4",
       "pointer-events: none",
       "font-family: 'Inter', system-ui, sans-serif",
-      "text-shadow: 0 1px 3px rgba(0,0,0,0.9)",
     ].join(";");
     wm.innerHTML = `
-      <div style="font-size:40px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#BE6079;text-shadow:0 2px 7px rgba(0,0,0,0.95),0 0 2px rgba(0,0,0,0.8);margin-bottom:6px;line-height:1;">287(g) Watch</div>
-      <div style="font-size:20px;font-weight:600;color:#cbd5e1;letter-spacing:0.01em;">287g.recoveredfactory.net</div>
-      <div style="font-size:16px;font-weight:400;color:#94a3b8;letter-spacing:0.02em;">${strings.dataAsOf} ${asOf} &middot; CC BY 4.0</div>
+      <div style="font-family:'Bitter',Georgia,serif;font-size:36px;font-weight:700;letter-spacing:-0.01em;line-height:1.1;color:var(--color-ink-900);margin-bottom:4px;">287(g) Watch</div>
+      <div style="font-size:22px;font-weight:600;color:var(--color-ink-900);letter-spacing:0.01em;">287g.recoveredfactory.net</div>
+      <div style="font-size:18px;font-weight:500;color:var(--color-ink-700);letter-spacing:0.01em;">${strings.dataAsOf} ${asOf} &middot; CC BY 4.0</div>
     `;
     mapDiv.appendChild(wm);
 

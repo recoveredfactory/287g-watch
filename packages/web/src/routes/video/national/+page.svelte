@@ -11,7 +11,7 @@
   //
   // Visit /<locale>/video/national?preview for on-screen play/scrub controls
   // (excluded from the bake), with the 1080×1920 frame scaled to fit inside a
-  // handset bezel so you can eyeball it without baking.
+  // handset bezel so you can eyeball it without baking (VideoPreviewStage).
   import type { PageData } from "./$types";
   import { onMount } from "svelte";
   import { page } from "$app/stores";
@@ -19,6 +19,7 @@
   import { m } from "$lib/paraglide/messages.js";
   import NationalMap from "$lib/components/NationalMap.svelte";
   import VideoTrendChart from "$lib/components/VideoTrendChart.svelte";
+  import VideoPreviewStage from "$lib/components/VideoPreviewStage.svelte";
   import {
     buildTimelineModel,
     activeCountAt,
@@ -125,60 +126,11 @@
     };
   });
 
-  // ── ?preview: phone-framed stage + side play/scrub controls (never in the
-  // bake) ─────────────────────────────────────────────────────────────────────
-  // The 1080×1920 canvas is scaled to fit and dropped inside a handset bezel,
-  // with the controls in a panel beside it. Reserve room for the bezel and the
-  // controls column so the phone never overlaps them.
+  // ── ?preview: the shared phone stage and controls (never in the bake) ──────
+  // The stage owns play/scrub and binds the storyboard time; render it here.
   $: previewMode = $page.url.searchParams.has("preview");
-  let innerWidth = 0;
-  let innerHeight = 0;
-  const BEZEL = 14; // handset bezel thickness around the screen (px)
-  const PANEL_W = 300; // side controls column width (px)
-  const STAGE_PAD = 32; // breathing room at the stage edges + gap (px)
-  // Fit the 1080×1920 canvas into the space left after the bezel + controls.
-  $: previewScale = previewMode && innerWidth && innerHeight
-    ? Math.max(
-        0.1,
-        Math.min(
-          (innerWidth - PANEL_W - STAGE_PAD * 3 - BEZEL * 2) / 1080,
-          (innerHeight - STAGE_PAD * 2 - BEZEL * 2) / 1920,
-        ),
-      )
-    : 1;
-  // Pixel size of the scaled screen, so the bezel can wrap it tightly (a
-  // transform: scale() leaves the layout box at 1080×1920, so we size the
-  // wrapper ourselves and scale from the top-left corner).
-  $: screenW = 1080 * previewScale;
-  $: screenH = 1920 * previewScale;
-
   let t = 0; // storyboard time, seconds
-  let playing = false;
-  let rafId = 0;
-  let lastTs: number | null = null;
-
-  function frame(ts: number) {
-    if (lastTs == null) lastTs = ts;
-    t = Math.min(TOTAL_SECONDS, t + (ts - lastTs) / 1000);
-    lastTs = ts;
-    applyFrame(t);
-    if (t >= TOTAL_SECONDS) { playing = false; return; }
-    rafId = requestAnimationFrame(frame);
-  }
-  function play() {
-    if (t >= TOTAL_SECONDS) t = 0;
-    playing = true;
-    lastTs = null;
-    rafId = requestAnimationFrame(frame);
-  }
-  function pause() {
-    playing = false;
-    cancelAnimationFrame(rafId);
-  }
-  function onScrub() {
-    pause();
-    applyFrame(t);
-  }
+  $: if (previewMode) applyFrame(t);
 </script>
 
 <svelte:head>
@@ -186,23 +138,13 @@
   <meta name="robots" content="noindex" />
 </svelte:head>
 
-<svelte:window bind:innerWidth bind:innerHeight />
+<VideoPreviewStage preview={previewMode} duration={TOTAL_SECONDS} bind:t label={sceneLabel(t)}>
+      <div class="vid-canvas" data-video-canvas>
+    <!-- Header, set like the growth video's title bar. #336 -->
+    <div class="vid-header">
+      <div class="vid-header-title">{m.video_title()}</div>
+    </div>
 
-<div class="vid-stage" class:vid-stage--preview={previewMode}>
-  <!-- Phone frame: a thin handset bezel that wraps the scaled screen. Outside
-       preview both wrappers collapse to display:contents so the bake sees the
-       bare 1080×1920 canvas exactly as before. -->
-  <div class="vid-phone" style:padding={previewMode ? `${BEZEL}px` : null}>
-    <div
-      class="vid-screen"
-      style:width={previewMode ? `${screenW}px` : null}
-      style:height={previewMode ? `${screenH}px` : null}
-    >
-      <div
-        class="vid-canvas"
-        data-video-canvas
-        style:transform={previewMode ? `scale(${previewScale})` : "none"}
-      >
     <!-- Map: top beat — where the agreements are -->
     <div class="vid-map">
       <NationalMap agencies={data.agencies} terminatedAgencies={data.terminatedAgencies} {cursorIdx} lower48 dotScale={1.3} onReady={onMapReady} />
@@ -243,15 +185,12 @@
     <!-- Source, lower-left corner (over the map) -->
     <div class="vid-source">{m.video_source()}</div>
 
-    <!-- Brand + provenance, lower-right corner -->
+    <!-- Wordmark + provenance, lower-right corner -->
     <div class="vid-watermark">
       <div class="vid-wm-brand">287(g) Watch</div>
       <div class="vid-wm-url">287g.recoveredfactory.net</div>
       {#if asOf}<div class="vid-wm-meta">{m.video_data_as_of()} {asOf} · CC BY 4.0</div>{/if}
     </div>
-
-    <!-- Vignette so the plain areas read less flat -->
-    <div class="vid-vignette"></div>
 
     <!-- Crossfade veil (kept for safety; unused by the title-card intro) -->
     <div class="vid-veil" style:opacity={veilOpacity}></div>
@@ -272,86 +211,16 @@
       </div>
     </div>
       </div>
-    </div>
-  </div>
-
-  <!-- Preview controls (only with ?preview; excluded from the bake). A panel
-       beside the phone rather than a bar over the frame. -->
-  {#if previewMode}
-    <div class="vid-controls">
-      <button type="button" class="vid-btn" on:click={() => (playing ? pause() : play())}>
-        {playing ? "❚❚ Pause" : "▶ Play"}
-      </button>
-      <input
-        type="range"
-        min="0"
-        max={TOTAL_SECONDS}
-        step="0.02"
-        bind:value={t}
-        on:input={onScrub}
-        aria-label="Storyboard time"
-      />
-      <div class="vid-readout">
-        <span class="vid-scene">{sceneLabel(t)}</span>
-        <span class="vid-time">{t.toFixed(1)}s / {TOTAL_SECONDS.toFixed(1)}s</span>
-      </div>
-    </div>
-  {/if}
-</div>
+</VideoPreviewStage>
 
 <style>
-  /* Stage: invisible in the bake (display:contents), a centered desktop layout
-     in preview — phone on the left, controls panel on the right. */
-  .vid-stage {
-    display: contents;
-  }
-  .vid-stage--preview {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 32px;
-    width: 100vw;
-    height: 100vh;
-    overflow: hidden;
-    background: radial-gradient(ellipse 90% 90% at 50% 30%, #1a2330, #0a0d12 70%);
-  }
-
-  /* Phone frame + screen: pass-through (no layout) outside preview so the bake
-     captures the bare canvas. In preview, .vid-phone is the handset bezel and
-     .vid-screen is the rounded, clipped viewport sized to the scaled canvas. */
-  .vid-phone,
-  .vid-screen {
-    display: contents;
-  }
-  .vid-stage--preview .vid-phone {
-    display: block;
-    flex: 0 0 auto;
-    border-radius: 44px;
-    background: linear-gradient(160deg, #2a2f37, #14171c);
-    box-shadow:
-      0 0 0 2px rgba(255, 255, 255, 0.06) inset,
-      0 24px 60px rgba(0, 0, 0, 0.6);
-  }
-  .vid-stage--preview .vid-screen {
-    display: block;
-    position: relative;
-    overflow: hidden;
-    border-radius: 32px;
-    background: #0c1117;
-  }
-  /* In preview the screen sizes itself, so scale the canvas from the top-left
-     corner to fill it exactly (no centering offset). */
-  .vid-stage--preview .vid-canvas {
-    transform-origin: top left;
-  }
-
   .vid-canvas {
     position: relative;
     width: 1080px;
     height: 1920px;
     overflow: hidden;
-    background: #0c1117;
-    color: #ffffff;
+    background: var(--color-paper-50);
+    color: var(--color-ink-900);
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -404,7 +273,7 @@
     align-self: center;
     width: 2px;
     height: 230px;
-    background: rgba(255, 255, 255, 0.13);
+    background: var(--color-paper-200);
   }
 
   /* Left column: headline agencies number + its unit, right-aligned so both
@@ -429,8 +298,7 @@
     font-weight: 800;
     line-height: 0.86;
     letter-spacing: -0.03em;
-    color: #ffffff;
-    text-shadow: 0 0 60px rgba(190, 96, 121, 0.26);
+    color: var(--color-ink-900);
   }
   .vid-hero-unit {
     margin-top: 18px;
@@ -442,7 +310,7 @@
     font-weight: 700;
     line-height: 1.1;
     letter-spacing: 0.01em;
-    color: #d7dee8;
+    color: var(--color-ink-700);
   }
 
   /* Right column: left-aligned from the spine, smaller numbers + bigger labels
@@ -463,7 +331,7 @@
     letter-spacing: 0.04em;
     text-transform: uppercase;
     white-space: nowrap;
-    color: #e2e8f0;
+    color: var(--color-ink-900);
     margin-bottom: 8px;
   }
   .vid-stat {
@@ -487,19 +355,19 @@
     letter-spacing: -0.02em;
     /* A hair off pure white so the pure-white hero stays the single brightest
        element — hierarchy, not a contrast cut (these stay plenty legible). */
-    color: #eaf0f6;
+    color: var(--color-ink-900);
   }
   .vid-stat-label {
     font-family: "Inter", system-ui, sans-serif;
     font-size: 40px;
     font-weight: 600;
-    color: #94a3b8;
+    color: var(--color-ink-500);
   }
   /* Footnote marker on the "states" number, keyed to the territories note */
   .vid-ast {
     vertical-align: super;
     font-size: 0.5em;
-    color: #cbd5e1;
+    color: var(--color-ink-500);
   }
   .vid-territories {
     margin-top: 10px;
@@ -507,7 +375,7 @@
     font-size: 20px;
     font-weight: 500;
     white-space: nowrap;
-    color: #64748b;
+    color: var(--color-ink-500);
   }
 
   /* Map: the supporting bottom beat — fixed height, lifted off the bottom edge
@@ -515,11 +383,11 @@
      shrinks the country a touch; MapLibre re-fits to the narrower width. */
   /* Map: top beat — pulled in toward the centre, with breathing room above it
      from the centered canvas group. */
+  /* Full-bleed like the growth video. */
   .vid-map {
     position: relative;
     flex: 0 0 auto;
     height: 600px;
-    padding: 0 72px;
   }
 
   /* Source credit, lower-left corner */
@@ -531,13 +399,26 @@
     max-width: 560px;
     font-size: 24px;
     font-weight: 500;
-    color: #94a3b8;
+    color: var(--color-ink-700);
     line-height: 1.35;
     pointer-events: none;
-    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
   }
 
   /* Watermark + brand, lower-right corner of the canvas */
+  /* In the flow right above the map, in the map's own background (NationalMap's
+     C.bg), so title and map read as one block. */
+  .vid-header {
+    flex: 0 0 auto;
+    background: #BFC6CF;
+    padding: 40px 60px 12px;
+  }
+  .vid-header-title {
+    font-family: "Bitter", Georgia, serif;
+    font-size: 72px;
+    font-weight: 700;
+    line-height: 1.06;
+    color: var(--color-ink-900);
+  }
   .vid-watermark {
     position: absolute;
     right: 40px;
@@ -546,40 +427,35 @@
     line-height: 1.28;
     pointer-events: none;
     z-index: 10;
-    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
   }
   .vid-wm-brand {
-    font-size: 44px;
-    font-weight: 800;
-    letter-spacing: 0.02em;
-    color: #be6079;
+    font-family: "Bitter", Georgia, serif;
+    font-size: 40px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    line-height: 1.1;
+    color: var(--color-ink-900);
+    margin-bottom: 4px;
   }
   .vid-wm-url {
     margin-top: 4px;
     font-size: 27px;
     font-weight: 600;
-    color: #cbd5e1;
+    color: var(--color-ink-900);
   }
   .vid-wm-meta {
     font-size: 22px;
-    color: #94a3b8;
+    color: var(--color-ink-700);
   }
 
   /* Vignette — darkens the frame edges so the composition focuses inward and the
      plain areas don't read flat. */
-  .vid-vignette {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    z-index: 30;
-    background: radial-gradient(ellipse 132% 104% at 50% 42%, transparent 56%, rgba(0, 0, 0, 0.55) 100%);
-  }
 
   /* Crossfade veil (kept for safety; the title-card intro doesn't use it) */
   .vid-veil {
     position: absolute;
     inset: 0;
-    background: #0c1117;
+    background: var(--color-paper-50);
     pointer-events: none;
     z-index: 40;
   }
@@ -593,7 +469,7 @@
     z-index: 50;
     pointer-events: none;
     overflow: hidden;
-    background: #0c1117;
+    background: var(--color-paper-50);
   }
   .vid-title-map {
     position: absolute;
@@ -605,7 +481,7 @@
   .vid-title-scrim {
     position: absolute;
     inset: 0;
-    background: radial-gradient(ellipse 84% 52% at 50% 47%, rgba(12, 17, 23, 0.86) 0%, rgba(12, 17, 23, 0.36) 48%, rgba(12, 17, 23, 0.72) 100%);
+    background: radial-gradient(ellipse 84% 52% at 50% 47%, rgba(253, 253, 253, 0.9) 0%, rgba(253, 253, 253, 0.45) 48%, rgba(253, 253, 253, 0.8) 100%);
   }
   .vid-title-inner {
     position: absolute;
@@ -618,12 +494,11 @@
     padding: 0 60px;
   }
   .vid-title-brand {
-    font-family: "Inter", system-ui, sans-serif;
-    font-size: 50px;
-    font-weight: 800;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: #be6079;
+    font-family: "Bitter", Georgia, serif;
+    font-size: 54px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--color-ink-700);
     margin-bottom: 30px;
   }
   .vid-title-num {
@@ -633,7 +508,7 @@
     font-weight: 800;
     line-height: 0.86;
     letter-spacing: -0.03em;
-    color: #ffffff;
+    color: var(--color-ink-900);
   }
   .vid-title-unit {
     margin-top: 22px;
@@ -642,7 +517,7 @@
     font-size: 50px;
     font-weight: 700;
     line-height: 1.08;
-    color: #cbd5e1;
+    color: var(--color-ink-700);
   }
   .vid-title-asof {
     margin-top: 28px;
@@ -650,53 +525,7 @@
     font-size: 30px;
     font-weight: 600;
     letter-spacing: 0.02em;
-    color: #94a3b8;
+    color: var(--color-ink-500);
   }
 
-  /* Preview-only controls — a panel beside the phone */
-  .vid-controls {
-    flex: 0 0 auto;
-    align-self: center;
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 18px;
-    width: 300px;
-    padding: 22px;
-    border-radius: 18px;
-    background: rgba(12, 17, 23, 0.92);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
-  }
-  .vid-controls input[type="range"] {
-    width: 100%;
-    accent-color: #be6079;
-    cursor: pointer;
-  }
-  .vid-btn {
-    padding: 12px 18px;
-    border-radius: 10px;
-    border: 0;
-    background: #be6079;
-    color: #ffffff;
-    font-size: 22px;
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .vid-readout {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    font-family: "JetBrains Mono", ui-monospace, monospace;
-    color: #e2e8f0;
-  }
-  .vid-scene {
-    font-size: 18px;
-    font-weight: 600;
-  }
-  .vid-time {
-    font-size: 16px;
-    color: #94a3b8;
-    font-variant-numeric: tabular-nums;
-  }
 </style>

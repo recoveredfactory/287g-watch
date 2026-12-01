@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ModelPageData } from "./+page.server";
-  import { MODEL_COLORS, MODEL_TEXT_COLORS, MODEL_DARK_COLORS, MODEL_SLUG } from "$lib/colors";
+  import { MODEL_COLORS, MODEL_TEXT_COLORS, MODEL_DARK_COLORS, MODEL_SLUG, modelChipStyle } from "$lib/colors";
   import { getLocale } from "$lib/paraglide/runtime";
   import { localizeHref } from "$lib/localizeHref";
   import { m } from "$lib/paraglide/messages.js";
@@ -229,11 +229,11 @@
           <tr class="border-b border-paper-200">
             <th class="px-4 py-3 text-left font-semibold text-ink-500"></th>
             <th class="px-4 py-3 text-left font-semibold"
-              style="background: {MODEL_COLORS['Warrant Service Officer']}; color: {MODEL_TEXT_COLORS['Warrant Service Officer']};">WSO</th>
+              style={modelChipStyle('Warrant Service Officer')}>WSO</th>
             <th class="px-4 py-3 text-left font-semibold"
-              style="background: {MODEL_COLORS['Jail Enforcement Model']}; color: {MODEL_TEXT_COLORS['Jail Enforcement Model']};">JEM</th>
+              style={modelChipStyle('Jail Enforcement Model')}>JEM</th>
             <th class="px-4 py-3 text-left font-semibold"
-              style="background: {MODEL_COLORS['Task Force Model']}; color: {MODEL_TEXT_COLORS['Task Force Model']};">TFM</th>
+              style={modelChipStyle('Task Force Model')}>TFM</th>
           </tr>
         </thead>
         <tbody>
@@ -265,17 +265,17 @@
           <dd class="mt-2 space-y-1.5">
             <div class="flex items-start justify-between gap-3 text-sm">
               <span class="shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold"
-                style="background: {MODEL_COLORS['Warrant Service Officer']}; color: {MODEL_TEXT_COLORS['Warrant Service Officer']};">WSO</span>
+                style={modelChipStyle('Warrant Service Officer')}>WSO</span>
               <span class="text-right text-ink-700">{row.wso}</span>
             </div>
             <div class="flex items-start justify-between gap-3 text-sm">
               <span class="shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold"
-                style="background: {MODEL_COLORS['Jail Enforcement Model']}; color: {MODEL_TEXT_COLORS['Jail Enforcement Model']};">JEM</span>
+                style={modelChipStyle('Jail Enforcement Model')}>JEM</span>
               <span class="text-right text-ink-700">{row.jem}</span>
             </div>
             <div class="flex items-start justify-between gap-3 text-sm">
               <span class="shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold"
-                style="background: {MODEL_COLORS['Task Force Model']}; color: {MODEL_TEXT_COLORS['Task Force Model']};">TFM</span>
+                style={modelChipStyle('Task Force Model')}>TFM</span>
               <span class="text-right text-ink-700">{row.tfm}</span>
             </div>
           </dd>
@@ -289,17 +289,17 @@
         <dd class="mt-2 space-y-1.5">
           <div class="flex items-center justify-between gap-3 text-sm">
             <span class="shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold"
-              style="background: {MODEL_COLORS['Warrant Service Officer']}; color: {MODEL_TEXT_COLORS['Warrant Service Officer']};">WSO</span>
+              style={modelChipStyle('Warrant Service Officer')}>WSO</span>
             <span class="font-semibold tabular-nums" style="color: var(--color-ink-900);">{intFmt.format(allModelCounts["Warrant Service Officer"] ?? 0)}</span>
           </div>
           <div class="flex items-center justify-between gap-3 text-sm">
             <span class="shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold"
-              style="background: {MODEL_COLORS['Jail Enforcement Model']}; color: {MODEL_TEXT_COLORS['Jail Enforcement Model']};">JEM</span>
+              style={modelChipStyle('Jail Enforcement Model')}>JEM</span>
             <span class="font-semibold tabular-nums" style="color: var(--color-ink-900);">{intFmt.format(allModelCounts["Jail Enforcement Model"] ?? 0)}</span>
           </div>
           <div class="flex items-center justify-between gap-3 text-sm">
             <span class="shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold"
-              style="background: {MODEL_COLORS['Task Force Model']}; color: {MODEL_TEXT_COLORS['Task Force Model']};">TFM</span>
+              style={modelChipStyle('Task Force Model')}>TFM</span>
             <span class="font-semibold tabular-nums" style="color: var(--color-ink-900);">{intFmt.format(allModelCounts["Task Force Model"] ?? 0)}</span>
           </div>
         </dd>

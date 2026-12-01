@@ -1,0 +1,408 @@
+# Which counties elect a sheriff in 2026, restated from the sheriff column of Bolts' table
+# "Which Counties Elect Their Prosecutors and Sheriffs in 2026?". One entry per state.
+#
+#   rule: all          every county elects a sheriff in 2026 (counties listed under `except` do not)
+#   rule: counties     only the listed counties do
+#   rule: none         no regularly scheduled sheriff election in 2026 (`special` lists counties with a special election)
+#   rule: not_elected  the state does not elect sheriffs
+#
+# Per state, optionally:
+#   source      the state's own authority for the rule (statute, filing list or results), with the date it was read
+#   voter_info  where a voter in the state looks up their ballot or polling place
+#   decided     counties whose race was settled before Election Day (a primary majority), with the date
+#   unopposed_off_ballot   unopposed candidates are declared elected and left off the ballot
+# A county entry may carry a `date` (specials, decided races) and a `note`.
+#
+# Counties are listed with their FIPS code, which is what agencies are matched on; the pipeline checks
+# each code against the county-level election data and stops on a mismatch.
+
+source:
+  publisher: Bolts
+  author: Daniel Nichanian
+  title: "Which Counties Elect Their Prosecutors and Sheriffs in 2026?"
+  url: https://boltsmag.org/whats-on-the-ballot/prosecutor-and-sheriff-elections-in-2026/
+  published: "2026-01-27"
+  updated: "2026-09-08"
+  retrieved: "2026-10-07"
+
+election_day: "2026-11-03"
+
+states:
+  AL:
+    rule: all
+    source:
+      title: "Alabama Secretary of State, November 3, 2026 general election sample ballots by county"
+      url: https://www.sos.alabama.gov/alabama-votes/2026-general-election-sample-ballots
+      retrieved: "2026-10-13"
+    voter_info:
+      title: "Alabama Votes (Alabama Secretary of State): registration, polling place and sample ballots"
+      url: https://www.sos.alabama.gov/alabama-votes
+      retrieved: "2026-10-13"
+  AK:
+    rule: not_elected
+    note: "Bolts: there are no sheriffs."
+  AZ:
+    rule: none
+    source:
+      title: "Ariz. Const. art. XII, § 3 (sheriffs elected for four-year terms; last elected Nov. 2024, next in 2028)"
+      url: https://www.azleg.gov/const/12/3.htm
+      retrieved: "2026-10-13"
+  AR:
+    rule: all
+    unopposed_off_ballot: true
+    runoff:
+      - { county: St. Francis, fips: "05123", date: "2026-12-01", note: "Three candidates and no majority on Nov. 3 (Brazeale 36.6%, May 34.9%, Hampton 28.5%; Arkansas Secretary of State unofficial results, 15 of 15 precincts). General runoff four weeks later under Ark. Code § 7-5-106; date from the Secretary of State's 2026 election calendar (https://www.sos.arkansas.gov/elections/election-dates)." }
+    source:
+      title: "Ark. Code § 7-5-207 (an unopposed candidate is declared elected and does not appear on the ballot)"
+      url: https://law.justia.com/codes/arkansas/title-7/subtitle-1/chapter-5/subchapter-2/section-7-5-207/
+      retrieved: "2026-10-13"
+  CA:
+    rule: counties
+    counties:
+      - { county: Los Angeles, fips: "06037" }
+      - { county: Santa Clara, fips: "06085" }
+      - { county: San Bernardino, fips: "06071" }
+    note: "Bolts: other counties moved their elections to the presidential cycle."
+  CO:
+    rule: all
+    source:
+      title: "C.R.S. 1-4-206 (a sheriff elected in each county in 1982 and every four years after, so 2026; unofficial copy of the statute)"
+      url: https://colorado.public.law/statutes/crs_1-4-206
+      retrieved: "2026-10-13"
+    except:
+      - { county: Broomfield, fips: "08014" }
+      - { county: Denver, fips: "08031" }
+    voter_info:
+      title: "Go Vote Colorado (Colorado Secretary of State): registration, ballot status and sample ballot"
+      url: https://www.sos.state.co.us/voter/pages/pub/home.xhtml
+      retrieved: "2026-10-13"
+  CT:
+    rule: not_elected
+    note: "Bolts: there are no sheriffs."
+  DE:
+    rule: all
+  FL:
+    rule: none
+    source:
+      title: "Fla. Const. art. VIII, § 1(d) (sheriffs elected for four-year terms; last elected Nov. 2024, so next in 2028)"
+      url: https://www.flsenate.gov/Laws/Constitution#A8S01
+      retrieved: "2026-10-13"
+  GA:
+    rule: none
+    source:
+      title: "O.C.G.A. § 15-16-1 (sheriffs serve the same four-year term as superior court clerks; last elected Nov. 2024, next in 2028; unofficial copy of the code)"
+      url: https://law.onecle.com/georgia/title-15/15-16-1.html
+      retrieved: "2026-10-13"
+  HI:
+    rule: not_elected
+    note: "Bolts: not elected; the sheriff's department is a statewide force."
+  ID:
+    rule: none
+    source:
+      title: "Idaho Const. art. XVIII, § 6 (sheriffs elected every four years; last elected Nov. 2024, next in 2028)"
+      url: https://legislature.idaho.gov/statutesrules/idconst/ArtXVIII/Sect6/
+      retrieved: "2026-10-13"
+  IL:
+    rule: all
+  IN:
+    rule: all
+    source:
+      title: "IC 3-10-2-13 (county sheriffs elected at the general election every four years; last elected 2022, so 2026)"
+      url: https://iga.in.gov/laws/2025/ic/titles/3#3-10-2-13
+      retrieved: "2026-10-13"
+  IA:
+    rule: none
+    source:
+      title: "Iowa Code § 39.17 (sheriffs elected in 1976 and every four years after, so 2024 and 2028)"
+      url: https://www.legis.iowa.gov/docs/code/39.17.pdf
+      retrieved: "2026-10-13"
+  KS:
+    rule: none
+    source:
+      title: "K.S.A. 19-801a (sheriffs elected in 1976 and every four years after, so 2024 and 2028)"
+      url: https://kslegislature.gov/li/b2025_26/statute/019_000_0000_chapter/019_008_0000_article/019_008_0001a_section/019_008_0001a_k/
+      retrieved: "2026-10-13"
+  KY:
+    rule: all
+    source:
+      title: "Kentucky Secretary of State, 2026 county candidate filings (a sheriff filing in every roster county)"
+      url: https://web.sos.ky.gov/CandidateFilings/CountyFilings.aspx
+      retrieved: "2026-10-13"
+    voter_info:
+      title: "GoVoteKY (Kentucky State Board of Elections): registration, polling place and sample ballot"
+      url: https://govoteky.com/
+      retrieved: "2026-10-13"
+  LA:
+    rule: none
+    source:
+      title: "La. R.S. 13:5538(B) (sheriffs elected at the gubernatorial election, so 2023 and 2027)"
+      url: https://www.legis.la.gov/legis/Law.aspx?d=763267
+      retrieved: "2026-10-13"
+  ME:
+    rule: all
+    except:
+      - { county: Franklin, fips: "23007" }
+      - { county: Sagadahoc, fips: "23023" }
+  MD:
+    rule: all
+  MA:
+    rule: none
+    source:
+      title: "M.G.L. c. 54, § 159 (sheriffs chosen in 1926 and every sixth year after, so 2022 and 2028)"
+      url: https://malegislature.gov/Laws/GeneralLaws/PartI/TitleVIII/Chapter54/Section159
+      retrieved: "2026-10-13"
+    note: "Bolts: sheriffs were last elected in 2022 and serve six-year terms."
+  MI:
+    rule: none
+    source:
+      title: "Mich. Const. art. VII, § 4 (sheriffs elected for four-year terms; last elected Nov. 2024, next in 2028)"
+      url: https://www.legislature.mi.gov/Laws/MCL?objectName=mcl-Article-VII-4
+      retrieved: "2026-10-13"
+  MN:
+    rule: all
+    source:
+      title: "Minn. Stat. § 382.01 (sheriffs elected in 1918 and every four years after, so 2026)"
+      url: https://www.revisor.mn.gov/statutes/cite/382.01
+      retrieved: "2026-10-13"
+  MS:
+    rule: none
+  MO:
+    rule: none
+    source:
+      title: "RSMo § 57.010 (sheriffs elected at the 1948 general election and every four years after, so 2024 and 2028)"
+      url: https://revisor.mo.gov/main/OneSection.aspx?section=57.010
+      retrieved: "2026-10-13"
+  MT:
+    rule: all
+    source:
+      title: "MCA 7-4-2205 (elected county officers hold office for four years; sheriffs last elected 2022, so 2026)"
+      url: https://mca.legmt.gov/bills/mca/title_0070/chapter_0040/part_0220/section_0050/0070-0040-0220-0050.html
+      retrieved: "2026-10-13"
+    except:
+      - { county: Anaconda-Deer Lodge, fips: "30023" }
+      - { county: Butte-Silver Bow, fips: "30093" }
+    note: "Bolts lists Anaconda-Deer Lodge and Butte-Silver Bow, which the election data files as Deer Lodge and Silver Bow."
+  NE:
+    rule: all
+    source:
+      title: "Neb. Rev. Stat. § 32-520 (sheriffs elected in 1990 and every four years after, so 2026)"
+      url: https://nebraskalegislature.gov/laws/statutes.php?statute=32-520
+      retrieved: "2026-10-13"
+    voter_info:
+      title: "Nebraska Secretary of State, general voter information: registration lookup, polling place and sample ballot"
+      url: https://sos.nebraska.gov/elections/general-voter-information
+      retrieved: "2026-10-13"
+  NV:
+    rule: all
+    decided:
+      - { county: Douglas, fips: "32005", date: "2026-06-09", note: "Sheriff is nonpartisan; Dan Coverley took 53.8% of the June 9 primary vote (The Record-Courier, June 18, 2026), and the county's Nov. 3 sample ballot (https://cltr.douglascountynv.gov/UserFiles/Servers/Server_18102038/File/Elections/2026/website/final-douglas%20-ge26-sb-revised-0828.pdf, revised Aug. 28) has no sheriff contest." }
+      - { county: Clark, fips: "32003", date: "2026-06-09", how: sole, note: "Sheriff is nonpartisan; Kevin McMahill was the only qualified candidate once a challenge to the other filer succeeded (Clark County Election Department contests list), so under NRS 293.260(3)(b) the June 9 primary elected him, and the office is absent from the county's Nov. 3 contests list." }
+      - { county: Mineral, fips: "32021", date: "2026-06-09", how: sole, note: "Sheriff is nonpartisan; Bill Ferguson, the incumbent, was the only candidate in the June 9 primary (782 votes, Nevada Secretary of State's 2026 primary results for Mineral County, https://www.nvsos.gov/SOSelectionPages/results/2026StateWidePrimary/Mineral.aspx; The Nevada Independent's results agree), so under NRS 293.260(3)(b) the primary elected him." }
+    source:
+      title: "NRS 293.260 (a nonpartisan candidate with a primary majority is elected)"
+      url: https://www.leg.state.nv.us/nrs/nrs-293.html#NRS293Sec260
+      retrieved: "2026-10-13"
+    voter_info:
+      title: "Nevada Secretary of State voter registration search: registration status and polling place"
+      url: https://www.nvsos.gov/votersearch/
+      retrieved: "2026-10-13"
+    note: "Lyon County had two filers (Brad Pope, Tim Shaffer), so the race skipped the primary and is on the Nov. 3 ballot (Pizen Switch Times, June 11, 2026)."
+  NH:
+    rule: all
+    source:
+      title: "RSA 653:1 (a sheriff elected in each county at every state general election, for two years, or four from 2022 in the counties that chose it, so 2026 either way)"
+      url: https://gc.nh.gov/rsa/html/LXIII/653/653-1.htm
+      retrieved: "2026-10-13"
+  NJ:
+    rule: counties
+    counties:
+      - { county: Atlantic, fips: "34001" }
+      - { county: Cape May, fips: "34009" }
+      - { county: Cumberland, fips: "34011" }
+      - { county: Mercer, fips: "34021" }
+      - { county: Union, fips: "34039" }
+  NM:
+    rule: all
+    source:
+      title: "New Mexico Secretary of State, 2026 General Election Proclamation (one county sheriff, four-year term, in every county)"
+      url: https://www.sos.nm.gov/wp-content/uploads/2026/04/2026-General-Election-Proclamation-English.pdf
+      retrieved: "2026-10-13"
+    except:
+      - { county: Lincoln, fips: "35027" }
+  NY:
+    rule: counties
+    counties:
+      - { county: Allegany, fips: "36003" }
+      - { county: Broome, fips: "36007" }
+      - { county: Cayuga, fips: "36011" }
+      - { county: Chautauqua, fips: "36013" }
+      - { county: Clinton, fips: "36019" }
+      - { county: Dutchess, fips: "36027" }
+      - { county: Essex, fips: "36031" }
+      - { county: Franklin, fips: "36033" }
+      - { county: Jefferson, fips: "36045" }
+      - { county: Montgomery, fips: "36057" }
+      - { county: Oneida, fips: "36065" }
+      - { county: Onondaga, fips: "36067" }
+      - { county: Ontario, fips: "36069" }
+      - { county: Orange, fips: "36071" }
+      - { county: Oswego, fips: "36075" }
+      - { county: Otsego, fips: "36077" }
+      - { county: Tompkins, fips: "36109" }
+      - { county: Ulster, fips: "36111" }
+      - { county: Wyoming, fips: "36121" }
+    voter_info:
+      title: "New York State Board of Elections voter lookup: registration and polling place"
+      url: https://voterlookup.elections.ny.gov/
+      retrieved: "2026-10-13"
+  NC:
+    rule: all
+    source:
+      title: "N.C. State Board of Elections, 2026 candidate list (a sheriff contest in all 100 counties on Nov. 3)"
+      url: https://www.ncsbe.gov/results-data/candidate-lists
+      retrieved: "2026-10-13"
+    voter_info:
+      title: "N.C. State Board of Elections voter search: registration, sample ballot and polling place"
+      url: https://vt.ncsbe.gov/RegLkup/
+      retrieved: "2026-10-13"
+  ND:
+    rule: all
+    source:
+      title: "North Dakota Secretary of State, 2026 General Election Contest/Candidate List (a County Sheriff contest in every county; nonpartisan)"
+      url: https://vip.sos.nd.gov/CandidateList.aspx?eid=348
+      retrieved: "2026-10-13"
+    voter_info:
+      title: "North Dakota Secretary of State, Where do I vote?"
+      url: https://vip.sos.nd.gov/wheretovote.aspx
+      retrieved: "2026-10-13"
+  OH:
+    rule: none
+    source:
+      title: "R.C. 311.01 (sheriffs elected quadrennially; last elected Nov. 2024, next in 2028)"
+      url: https://codes.ohio.gov/ohio-revised-code/section-311.01
+      retrieved: "2026-10-13"
+  OK:
+    rule: none
+    source:
+      title: "19 O.S. § 131 (county sheriffs elected in 1976 and every four years after, so 2024 and 2028)"
+      url: https://www.oscn.net/applications/oscn/DeliverDocument.asp?CiteID=438618
+      retrieved: "2026-10-13"
+  OR:
+    rule: counties
+    counties:
+      - { county: Benton, fips: "41003" }
+      - { county: Clackamas, fips: "41005" }
+      - { county: Coos, fips: "41011" }
+      - { county: Crook, fips: "41013" }
+      - { county: Deschutes, fips: "41017" }
+      - { county: Gilliam, fips: "41021" }
+      - { county: Jackson, fips: "41029" }
+      - { county: Jefferson, fips: "41031" }
+      - { county: Josephine, fips: "41033" }
+      - { county: Lane, fips: "41039" }
+      - { county: Linn, fips: "41043" }
+      - { county: Multnomah, fips: "41051" }
+      - { county: Polk, fips: "41053" }
+      - { county: Wasco, fips: "41065" }
+      - { county: Yamhill, fips: "41071" }
+  PA:
+    rule: none
+    source:
+      title: "Pa. Const. art. XIV, § 2 (county officers elected at the odd-year municipal election for four-year terms; last in 2023, next in 2027)"
+      url: https://www.legis.state.pa.us/cfdocs/legis/LI/consCheck.cfm?txtType=HTM&ttl=00&div=0&chpt=14&sctn=2&subsctn=0
+      retrieved: "2026-10-13"
+  RI:
+    rule: not_elected
+    note: "Bolts: not elected."
+  SC:
+    rule: counties
+    counties:
+      - { county: Allendale, fips: "45005" }
+      - { county: Beaufort, fips: "45013" }
+      - { county: Berkeley, fips: "45015" }
+      - { county: Cherokee, fips: "45021" }
+      - { county: Chesterfield, fips: "45025" }
+      - { county: Hampton, fips: "45049" }
+      - { county: Kershaw, fips: "45055" }
+    source:
+      title: "S.C. Code § 23-11-10 (sheriff elections in presidential years; these seven counties are the exceptions on the Nov. 3, 2026 ballot)"
+      url: https://www.scstatehouse.gov/code/t23c011.php
+      retrieved: "2026-10-13"
+    note: "Allendale, Beaufort, Berkeley, Cherokee, Chesterfield, Hampton and Kershaw vote in 2026; the other 39 counties next vote in 2028."
+  SD:
+    rule: all
+    source:
+      title: "SDCL 7-7-1.1 (sheriffs elected in 1974 and every fourth year after, so 2026)"
+      url: https://sdlegislature.gov/Statutes/7-7-1.1
+      retrieved: "2026-10-13"
+  TN:
+    rule: all
+    date: "2026-08-06"
+    source:
+      title: "Tennessee county general election, Aug. 6, 2026 (county races are counted and certified by each county election commission; the Secretary of State's result files cover state and federal races only)"
+      url: https://sos.tn.gov/elections/results
+      retrieved: "2026-10-13"
+    voter_info:
+      title: "GoVoteTN voter lookup (Tennessee Secretary of State): registration, polling place, sample ballot"
+      url: https://tnmap.tn.gov/voterlookup/
+      retrieved: "2026-10-13"
+    note: "Tennessee holds its county general election in August."
+  TX:
+    rule: none
+    special:
+      - { county: Gaines, fips: "48165", date: "2026-11-03", note: "Unexpired term; the county's Notice of Special Election and Nov. 3 sample ballot (https://newtools.cira.state.tx.us/page/gaines.Elections)." }
+    source:
+      title: "Tex. Const. art. V, § 23 (four-year terms, elected in presidential years; art. XVI, § 65's staggering schedule was repealed in 1999)"
+      url: https://statutes.capitol.texas.gov/Docs/CN/htm/CN.5.htm#5.23
+      retrieved: "2026-10-13"
+    note: "Bolts also lists a Fisher County special election. It is not carried here because no 287(g) agency is in Fisher County; the county's own notice of election was not checked."
+  UT:
+    rule: all
+    voter_info:
+      title: "Vote.Utah.gov (Lieutenant Governor's Office): registration, ballot tracking and sample ballot"
+      url: https://vote.utah.gov/
+      retrieved: "2026-10-13"
+  VT:
+    rule: all
+  VA:
+    rule: none
+    special:
+      - { county: Montgomery, fips: "51121", date: "2026-11-03" }
+      - { county: Grayson, fips: "51077", date: "2026-11-03", note: "Listed as Galax City, Grayson County." }
+    source:
+      title: "Va. Code § 24.2-217 (sheriffs elected in November 1995 and every four years, so 2027); Nov. 3, 2026 specials per the Department of Elections list (rev. 8/21/26)"
+      url: https://www.elections.virginia.gov/media/castyourballot/2026-November-Specials-(rev-8-21-26).pdf
+      retrieved: "2026-10-13"
+  WA:
+    rule: all
+    except:
+      - { county: King, fips: "53033" }
+      - { county: Pierce, fips: "53053" }
+      - { county: Snohomish, fips: "53061" }
+      - { county: Whatcom, fips: "53073" }
+  WV:
+    rule: none
+    source:
+      title: "W. Va. Code § 3-1-17 (sheriffs elected in 1992 and every fourth year after, so 2024 and 2028)"
+      url: https://code.wvlegislature.gov/3-1-17/
+      retrieved: "2026-10-13"
+  WI:
+    rule: all
+    source:
+      title: "Wis. Stat. § 59.20(2)(b) (sheriff elected at the 2002 general election and every four years)"
+      url: https://docs.legis.wisconsin.gov/document/statutes/59.20
+      retrieved: "2026-10-13"
+    voter_info:
+      title: "MyVote Wisconsin (Wisconsin Elections Commission): registration, polling place and what's on my ballot"
+      url: https://myvote.wi.gov/
+      retrieved: "2026-10-13"
+  WY:
+    rule: all
+    source:
+      title: "W.S. 22-2-105(a)(ii) (sheriffs elected in 1974 and every fourth year after, so 2026)"
+      url: https://wyoleg.gov/statutes/compress/title22.pdf
+      retrieved: "2026-10-13"
+    voter_info:
+      title: "Wyoming Secretary of State, Elections Division: registration and where to vote"
+      url: https://sos.wyo.gov/Elections/
+      retrieved: "2026-10-13"

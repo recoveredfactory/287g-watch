@@ -174,7 +174,12 @@ async function worker(): Promise<void> {
         const dedupeKey = `${model ?? "?"}|${moaNorm(filename)}`;
         if (!cover.has(key)) cover.set(key, new Map());
         const agency = cover.get(key)!;
-        if (!agency.has(dedupeKey)) {
+        // The same filename in two snapshots is a re-issued file (every such pair
+        // upstream has different content), so the newest snapshot's copy wins.
+        // Compare snapshot names rather than keep "first seen": six workers finish
+        // in no fixed order, and first-seen changed the index from run to run (#485, #487).
+        const prev = agency.get(dedupeKey);
+        if (!prev || s.name > prev.snapshot) {
           agency.set(dedupeKey, {
             model,
             pdf_url: `https://github.com/${REPO}/blob/main/${encodePath("agreements", s.name, it.path)}`,
@@ -209,7 +214,7 @@ for (const [key, agency] of cover) {
     const [pa, da] = sortKey(a);
     const [pb, db] = sortKey(b);
     if (pa !== pb) return pa - pb;       // JEM, TFM, WSO, then untagged
-    return db.localeCompare(da);          // newest filename date first
+    return db.localeCompare(da) || a.filename.localeCompare(b.filename) || a.snapshot.localeCompare(b.snapshot);
   });
 }
 
@@ -257,6 +262,6 @@ if (existsSync(AGENCY_INDEX)) {
 // ── 5. Write ───────────────────────────────────────────────────────────────────
 
 mkdirSync(resolve(__dirname, "data"), { recursive: true });
-writeFileSync(OUT_PATH, JSON.stringify(out, null, 2));
+writeFileSync(OUT_PATH, JSON.stringify(Object.fromEntries(Object.entries(out).sort(([a], [b]) => a.localeCompare(b))), null, 2));
 const totalAgreements = Object.values(out).reduce((n, a) => n + a.length, 0);
 console.log(`\nWrote ${Object.keys(out).length} agencies / ${totalAgreements} agreements → ${OUT_PATH}`);

@@ -40,7 +40,8 @@
   const PNG = { ext: "png", label: () => m.downloads_download_image() };
 
   // The cuts we bake + publish (scripts/bake-map-*.mjs, bake-surge-graphic.mjs,
-  // publish-map-assets.mjs):
+  // bake-new-agencies-video.mjs, publish-map-assets.mjs):
+  //   new-agencies — the week's-signings Reel, rebuilt on every ICE update (#351): mp4 + gif.
   //   map        — the square, map-only clip: mp4 + gif + the peak-data still.
   //   map-trend  — the 9:16 map+trend social cut: mp4 + gif, no still. Its
   //                preview is width-constrained so the tall frame doesn't
@@ -48,9 +49,19 @@
   // `published: false` keeps a baked-but-not-yet-published cut off the page
   // without deleting it (when its `<prefix>-latest-*` assets may not be live on
   // prod yet). Both current cuts are published; set false to stage a future one.
-  // Newest-first: the since-April network-expansion cut leads, then the vertical
-  // map+trend social cut, then the square map-only clip.
+  // The Reel leads the page, above the data, since it's the most current
+  // (#363). The rest run newest-first under the data: the since-April
+  // network-expansion cut, the vertical map+trend social cut, the square clip.
   const CUTS = [
+    {
+      prefix: "new-agencies",
+      heading: () => m.downloads_reel_heading(),
+      note: () => m.downloads_reel_note(),
+      videoLabel: () => m.downloads_reel_video_label(),
+      formats: [MP4, GIF],
+      previewClass: "mx-auto w-full max-w-[320px]",
+      published: true,
+    },
     {
       prefix: "expansion",
       heading: () => m.downloads_expansion_heading(),
@@ -79,14 +90,14 @@
       published: true,
     },
   ];
-  const VISIBLE_CUTS = CUTS.filter((cut) => cut.published);
+  const [LEAD_CUT, ...REST_CUTS] = CUTS.filter((cut) => cut.published);
 
   $: title = m.downloads_meta_title();
   $: description = m.downloads_meta_description();
   const siteUrl = import.meta.env.PUBLIC_SITE_URL ?? "https://287g.recoveredfactory.net";
 
   const LICENSE_URL = "https://creativecommons.org/licenses/by/4.0/";
-  const LICENSE_EMAIL = "287g@grupovisual.org";
+  const LICENSE_EMAIL = "davideads@recoveredfactory.net";
 
   $: asOf = data.snapshotDate
     ? new Intl.DateTimeFormat(getLocale() === "es" ? "es-MX" : "en-US", {
@@ -115,33 +126,10 @@
 
   <div class="prose-editorial mt-6 sm:mt-8">
     <p><Gloss text={m.downloads_intro()} /></p>
+    <p><a href={localizeHref("/connect")}>{m.downloads_connect_link()}</a> →</p>
   </div>
 
-  <!-- The data behind the map: written by the pipeline next to agency_index.json -->
-  <section class="mt-10 sm:mt-12">
-    <h2 class="font-serif text-xl font-bold text-ink-900 sm:text-2xl">{m.downloads_data_heading()}</h2>
-    <p class="mt-2 text-sm text-ink-700">{m.downloads_data_intro()}</p>
-    <div class="mt-4 flex flex-wrap gap-3">
-      <a
-        href="/data/dist/downloads/287g-agencies-latest.csv"
-        download
-        on:click={() => track("usemap_download", { cut: "data", format: "csv" })}
-        class="inline-flex items-center gap-2 rounded bg-ink-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-ink-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-500"
-      >{m.downloads_data_csv()}</a>
-      <a
-        href="/data/dist/downloads/287g-agencies-data-dictionary.csv"
-        download
-        on:click={() => track("usemap_download", { cut: "data-dictionary", format: "csv" })}
-        class="inline-flex items-center gap-2 rounded border border-paper-200 bg-paper-50 px-5 py-2.5 text-sm font-semibold text-ink-900 hover:border-ink-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-500"
-      >{m.downloads_data_dictionary()}</a>
-    </div>
-    <p class="mt-3 text-xs text-ink-500">{m.downloads_data_note()}</p>
-  </section>
-
-  <!-- Cuts, newest-first: since-April expansion, then the vertical 9:16 map+trend
-       social cut, then the square map-only clip
-       (VISIBLE_CUTS = the published ones; see the CUTS table above) -->
-  {#each VISIBLE_CUTS as cut}
+  {#snippet cutSection(cut: (typeof CUTS)[number])}
     <section class="mt-10 sm:mt-12">
       <h2 class="font-serif text-xl font-bold text-ink-900 sm:text-2xl">{cut.heading()}</h2>
       <p class="mt-2 text-sm text-ink-500">{cut.note()}</p>
@@ -180,6 +168,34 @@
         {/each}
       </div>
     </section>
+  {/snippet}
+
+  {@render cutSection(LEAD_CUT)}
+
+  <!-- The data behind the map: written by the pipeline next to agency_index.json -->
+  <section class="mt-10 sm:mt-12">
+    <h2 class="font-serif text-xl font-bold text-ink-900 sm:text-2xl">{m.downloads_data_heading()}</h2>
+    <p class="mt-2 text-sm text-ink-700">{m.downloads_data_intro()}</p>
+    <div class="mt-4 flex flex-wrap gap-3">
+      <a
+        href="/data/dist/downloads/287g-agencies-latest.csv"
+        download
+        on:click={() => track("usemap_download", { cut: "data", format: "csv" })}
+        class="inline-flex items-center gap-2 rounded bg-ink-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-ink-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-500"
+      >{m.downloads_data_csv()}</a>
+      <a
+        href="/data/dist/downloads/287g-agencies-data-dictionary.csv"
+        download
+        on:click={() => track("usemap_download", { cut: "data-dictionary", format: "csv" })}
+        class="inline-flex items-center gap-2 rounded border border-paper-200 bg-paper-50 px-5 py-2.5 text-sm font-semibold text-ink-900 hover:border-ink-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-500"
+      >{m.downloads_data_dictionary()}</a>
+    </div>
+    <p class="mt-3 text-xs text-ink-500">{m.downloads_data_note()}</p>
+  </section>
+
+  <!-- The rest of the cuts, newest-first (see the CUTS table above) -->
+  {#each REST_CUTS as cut}
+    {@render cutSection(cut)}
   {/each}
 
   <div class="mt-8">

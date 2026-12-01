@@ -1,0 +1,43 @@
+id,group,state,county,county_fips,on_roster,directory_name,directory_note,directory_source,directory_read
+1,known_change,WV,Wayne County,54099,True,"Charles E. ""Eddie"" Bradshaw, Jr.",,West Virginia Sheriffs' Association,2026-11-23
+2,known_change,TN,Davidson County,47037,False,Daron Hall,,Tennessee Sheriffs' Association,2026-11-23
+3,known_change,FL,Pasco County,12101,True,Jeffrey Harrington,,Florida Sheriffs Association,2026-11-23
+4,known_change,MO,Dent County,29065,False,Leonard Pabin,,Missouri Department of Public Safety,2026-11-23
+5,known_change,MS,Hancock County,28045,True,Johnny Alison,,Mississippi Secretary of State,2026-11-23
+6,known_change,MO,St. Louis city,29510,False,John Hayden,,Missouri Department of Public Safety,2026-11-23
+7,known_change,TN,Fentress County,47049,True,Hunter Fowler,,Tennessee Sheriffs' Association,2026-11-23
+8,known_change,FL,Osceola County,12097,True,Chris Blackmon,,Florida Sheriffs Association,2026-11-23
+9,known_change,NC,Rockingham County,37157,True,Billy Parker,,North Carolina Sheriffs' Association,2026-11-23
+10,known_change,NC,Washington County,37187,False,Arlo Norman,,North Carolina Sheriffs' Association,2026-11-23
+11,known_change,MO,Greene County,29077,True,Jason Johnson,,Missouri Department of Public Safety,2026-11-23
+12,known_change,TN,Cannon County,47015,True,Bill Sharpe,,Tennessee Sheriffs' Association,2026-11-23
+13,random,AL,Pickens County,01107,True,Jordan Powell,,Alabama Sheriffs Association,2026-11-23
+14,random,AL,Limestone County,01083,True,Joshua S. McLaughlin,,Alabama Sheriffs Association,2026-11-23
+15,random,FL,Walton County,12131,True,"Michael A. Adkinson, Jr.",,Florida Sheriffs Association,2026-11-23
+16,random,FL,Glades County,12043,True,David Hardin,,Florida Sheriffs Association,2026-11-23
+17,random,KY,Fulton County,21075,True,Chad Parker,,Kentucky Association of Counties,2026-11-23
+18,random,KY,Carroll County,21041,True,Ryan Gosser,,Kentucky Association of Counties,2026-11-23
+19,random,LA,Richland Parish,22083,True,Neal G. Harwell,,Louisiana Sheriffs' Association,2026-11-23
+20,random,LA,Morehouse Parish,22067,True,Mike Tubbs,,Louisiana Sheriffs' Association,2026-11-23
+21,random,MO,Polk County,29167,True,Edward Morrison,,Missouri Department of Public Safety,2026-11-23
+22,random,MO,Grundy County,29079,True,Rodney Herring,,Missouri Department of Public Safety,2026-11-23
+23,random,MS,Attala County,28007,True,Curtis Pope,,Mississippi Secretary of State,2026-11-23
+24,random,MS,Smith County,28129,True,Joel Houston,,Mississippi Secretary of State,2026-11-23
+25,random,NC,Avery County,37011,True,Mike Henley,,North Carolina Sheriffs' Association,2026-11-23
+26,random,NC,Brunswick County,37019,True,Brian M. Chism,,North Carolina Sheriffs' Association,2026-11-23
+27,random,OK,Ottawa County,40115,True,Interim Gary Graham,,Oklahoma Sheriffs' Association,2026-11-23
+28,random,OK,Latimer County,40077,True,Adam Woodruff,,Oklahoma Sheriffs' Association,2026-11-23
+29,random,SC,Charleston County,45019,True,Carl Ritchie,,South Carolina Sheriffs' Association,2026-11-23
+30,random,SC,York County,45091,True,Tony Breeden,,South Carolina Sheriffs' Association,2026-11-23
+31,random,TN,Campbell County,47013,True,Eddie Barton II,,Tennessee Sheriffs' Association,2026-11-23
+32,random,TN,Henry County,47079,True,Josh Frey,,Tennessee Sheriffs' Association,2026-11-23
+33,random,TX,Hamilton County,48193,True,Tommy Ratliff,,Sheriffs' Association of Texas,2026-11-23
+34,random,TX,Kinney County,48271,True,Brad Coe,,Sheriffs' Association of Texas,2026-11-23
+35,random,WV,Wyoming County,54109,True,Brad Ellison,,West Virginia Sheriffs' Association,2026-11-23
+36,random,WV,Kanawha County,54039,True,Joey Crawford,,West Virginia Sheriffs' Association,2026-11-23
+37,random,FL,Gulf County,12045,True,Mike Harrison,,Florida Sheriffs Association,2026-11-23
+38,random,FL,Liberty County,12077,True,Dusty Arnold,,Florida Sheriffs Association,2026-11-23
+39,random,OK,Okmulgee County,40111,True,Eddy Rice,,Oklahoma Sheriffs' Association,2026-11-23
+40,random,FL,Highlands County,12055,True,Paul Blackman,,Florida Sheriffs Association,2026-11-23
+41,random,TX,Guadalupe County,48187,True,Joshua Ray,,Sheriffs' Association of Texas,2026-11-23
+42,random,TX,San Jacinto County,48407,True,Sam Houston,,Sheriffs' Association of Texas,2026-11-23

@@ -13,16 +13,23 @@
   import ModelLink from "$lib/components/ModelLink.svelte";
   import NewsAiWarning from "$lib/components/NewsAiWarning.svelte";
   import LegislationBadge from "$lib/components/LegislationBadge.svelte";
+  import StateElections from "$lib/components/StateElections.svelte";
+  import BallotIcon from "$lib/components/BallotIcon.svelte";
+  import DocumentIcon from "$lib/components/DocumentIcon.svelte";
   import Gloss from "$lib/components/Gloss.svelte";
   import { SHOW_LEGISLATION_STANCE } from "$lib/features";
   import { ogImage } from "$lib/ogImage";
+  import MonthlyBars from "$lib/components/MonthlyBars.svelte";
+  import { completeMonths, spanWindow, type DataSpan } from "$lib/ddpStats";
+  import { DETAINER_OUTCOME_ORDER, ARREST_CRIMINALITY_ORDER } from "$lib/deportationDataColors";
 
   export let data: PageData;
   // Shared across the TL;DR and the expanded body so a term already glossed
   // in the TL;DR doesn't get a second dotted-underline in the body below it.
   const newsSeen = new Set<string>();
+  const seen = new Set<string>();
 
-  $: ({ abbr, stateName, agencyCountRank, agencyCountRankTotal, agencies, stateMeta, snapshotDate, modelCounts, agencyTypeCounts, trendMonths, trend } = data);
+  $: ({ abbr, stateName, agencyCountRank, agencyCountRankTotal, agencies, stateMeta, snapshotDate, modelCounts, agencyTypeCounts, trendMonths, trend, detainerStats, arrestStats, detainerSpan, arrestSpan } = data);
 
   // Shared by <title>/description and the og:/twitter: tags so a share preview
   // can never drift from the page itself.
@@ -74,8 +81,29 @@
 
   const localeTag = getLocale() === "es" ? "es-MX" : "en-US";
   const intFmt = new Intl.NumberFormat(localeTag);
+  // Interstate shares (#399): never "0%" for a sliver or "100%" for nearly all of it.
+  const pctFmt = new Intl.NumberFormat(localeTag, { style: "percent", maximumFractionDigits: 0 });
+  const sharePct = (v: number) => (v > 0 && v < 0.5 ? `<${pctFmt.format(0.01)}` : pctFmt.format((v < 100 ? Math.min(v, 99) : v) / 100));
   const popFmt = new Intl.NumberFormat(localeTag, { notation: "compact", maximumFractionDigits: 1 });
   const dateFmt = new Intl.DateTimeFormat(localeTag, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+  const monthYearFmt = new Intl.DateTimeFormat(localeTag, { year: "numeric", month: "long", timeZone: "UTC" });
+  const monthOfFmt = (ym: string) => monthYearFmt.format(new Date(`${ym}-01T00:00:00Z`));
+  const fullMonthsWindow = (span: DataSpan) => {
+    const months = completeMonths(span);
+    return { from: monthOfFmt(months[0]), to: monthOfFmt(months[months.length - 1]) };
+  };
+  const detainerOutcomeLabel = {
+    booked: m.agency_detainers_outcome_booked,
+    released: m.agency_detainers_outcome_released,
+    declined_by_agency: m.state_detainers_outcome_declined,
+    pending: m.agency_detainers_outcome_pending,
+    other: m.state_detainers_outcome_other,
+  };
+  const arrestCriminalityLabel = {
+    convicted: m.state_arrests_criminality_convicted,
+    pending_charges: m.state_arrests_criminality_pending,
+    other: m.state_arrests_criminality_other,
+  };
 
   // The real last-built time from the program (built_at); server already falls it
   // back to the local write stamp when an older cached response lacks it.
@@ -107,6 +135,7 @@
   let activeModels: Set<string> = new Set();
   let activeTypes: Set<string> = new Set();
   let moaOnly = false;
+  let raceOnly = false;
   let searchQuery = "";
   let sortCol: "name" | "type" | "signed" = "name";
   let sortDir: "asc" | "desc" = "asc";
@@ -126,10 +155,12 @@
     const models = params.get("models");
     const types = params.get("types");
     const moa = params.get("moa");
+    const race = params.get("race");
     if (q) searchQuery = q;
     if (models) activeModels = new Set(models.split(",").map((s) => SLUG_TO_MODEL[s]).filter(Boolean));
     if (types) activeTypes = new Set(types.split(",").filter(Boolean));
     if (moa === "1") moaOnly = true;
+    if (race === "1") raceOnly = true;
 
     // Deep-link to the story summary: open the full body and scroll to it when the
     // URL targets the section (#news or the friendlier #summary). Scroll after a
@@ -153,6 +184,7 @@
       params.set("models", [...activeModels].map((m) => MODEL_SLUG[m]).filter(Boolean).join(","));
     if (activeTypes.size > 0) params.set("types", [...activeTypes].join(","));
     if (moaOnly) params.set("moa", "1");
+    if (raceOnly) params.set("race", "1");
     const qs = params.toString();
     history.replaceState(history.state, "", qs ? `?${qs}` : location.pathname);
   }
@@ -174,9 +206,10 @@
     activeModels = new Set();
     activeTypes = new Set();
     moaOnly = false;
+    raceOnly = false;
   };
 
-  $: hasFilters = searchQuery.trim() !== "" || activeModels.size > 0 || activeTypes.size > 0 || moaOnly;
+  $: hasFilters = searchQuery.trim() !== "" || activeModels.size > 0 || activeTypes.size > 0 || moaOnly || (raceOnly && hasRaces);
 
   $: allTypes = Object.keys(agencyTypeCounts).sort((a, b) =>
     (agencyTypeCounts[b] ?? 0) - (agencyTypeCounts[a] ?? 0)
@@ -188,8 +221,18 @@
     if (activeModels.size > 0 && !a.models.some((m) => activeModels.has(m))) return false;
     if (activeTypes.size > 0 && !activeTypes.has(a.agency_type)) return false;
     if (moaOnly && !a.moa_url) return false;
+    if (raceOnly && hasRaces && !races[a.slug]) return false;
     return true;
   });
+
+  // Agencies whose county elects its sheriff in 2026; empty while SHOW_ELECTIONS is off.
+  $: races = data.elections?.races ?? {};
+  $: hasRaces = Object.keys(races).length > 0;
+  const raceDayFmt = new Intl.DateTimeFormat(getLocale() === "es" ? "es-MX" : "en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
+  const raceTitle = (r: { status: string; date: string | null }) => {
+    const date = r.date ? raceDayFmt.format(new Date(r.date)) : "2026";
+    return r.status === "decided" ? m.state_race_decided_title({ date }) : m.state_race_title({ date });
+  };
 
   $: sortedAgencies = [...filteredAgencies].sort((a, b) => {
     let cmp = 0;
@@ -259,7 +302,7 @@
       {#each MODEL_ORDER as model}
         {#if modelCounts[model]}
           <span class="flex items-center gap-1.5">
-            <span class="inline-block h-2 w-2 rounded-full" style="background: {MODEL_COLORS[model]};"></span>
+            <span class="inline-block h-2 w-2 rounded-[1px]" style="background: {MODEL_COLORS[model]};"></span>
             <span class="font-semibold text-ink-900">{modelCounts[model]}</span>
             {MODEL_SHORT[model]}
           </span>
@@ -304,6 +347,26 @@
     </div>
   </section>
 
+  <!-- ── Interstates (#399): the state's share, linking to the explorer opened on it ───────────────────────── -->
+  {#if data.interstates}
+    {@const ix = data.interstates}
+    <section class="mt-6 border-l-4 py-2 pl-4" style="border-color: var(--color-ink-900);">
+      <h2 class="text-xs font-semibold uppercase tracking-wide text-ink-700">{m.state_interstates_heading()}</h2>
+      <p class="mt-1 max-w-prose text-ink-900">
+        {#if ix.tf === 0 && ix.local === 0}
+          {m.state_interstates_none({ state: stateName })}
+        {:else if ix.tf === 0}
+          {m.state_interstates_no_tf({ state: stateName, local: sharePct(ix.local) })}
+        {:else if ix.patrol}
+          {m.state_interstates_patrol({ share: sharePct(ix.tf), state: stateName, patrol: ix.patrol, local: sharePct(ix.local) })}
+        {:else}
+          {m.state_interstates_local({ share: sharePct(ix.tf), state: stateName, local: sharePct(ix.local) })}
+        {/if}
+      </p>
+      <a href={localizeHref(`/interstates?state=${abbr}`)} class="mt-1 inline-block text-sm font-semibold text-ink-900 underline underline-offset-2">{m.state_interstates_link({ state: stateName })} →</a>
+    </section>
+  {/if}
+
   <!-- ── Trend chart ──────────────────────────────────────────────────────── -->
   {#if showTrend}
     <section class="mt-10">
@@ -311,9 +374,14 @@
     </section>
   {/if}
 
+  <!-- ── Elections (after the trend; dark behind SHOW_ELECTIONS) ─────────────────────────── -->
+  {#if data.elections}
+    <StateElections {stateName} elections={data.elections} />
+  {/if}
+
   <!-- ── News summary ─────────────────────────────────────────────────────── -->
   {#if data.news}
-    <section id="news" class="mt-10" bind:this={newsSection}>
+    <section id="news" class="mt-10 scroll-mt-24" bind:this={newsSection}>
       <h2 class="font-serif text-lg font-bold text-ink-900 sm:text-xl">
         {m.news_heading({ state: stateName })}
       </h2>
@@ -473,6 +541,125 @@
     </section>
   {/if}
 
+  <!-- ── ICE detainers (state rollup) ─────────────────────────────────────── -->
+  {#if detainerStats}
+    {@const span = spanWindow(detainerSpan, dateFmt)}
+    <section class="mt-10">
+      <h2 class="font-serif text-lg font-bold text-ink-900 sm:text-xl">{m.state_detainers_heading()}</h2>
+      <p class="mt-2 text-ink-700">
+        <Gloss text={m.state_detainers_intro({ state: stateName })} {seen} />
+      </p>
+      <p class="mt-1 text-sm text-ink-500">
+        {m.agency_detainers_source_dek()}
+        <a
+          href="https://deportationdata.org"
+          target="_blank"
+          rel="noreferrer"
+          class="font-semibold no-underline hover:underline"
+        >{m.agency_detainers_source_short()}</a>.
+      </p>
+
+      <p class="mt-4 font-serif text-3xl font-bold text-ink-900">
+        {intFmt.format(detainerStats.total)}
+        <span class="text-base font-normal text-ink-500">
+          {detainerStats.total === 1 ? m.state_detainers_total_label_one() : m.state_detainers_total_label_other()}
+        </span>
+      </p>
+      <p class="text-xs text-ink-500">{m.state_detainers_window(span)} {m.ddp_counting_rule()}</p>
+
+
+      <div class="mt-5">
+        <p class="text-xs font-semibold uppercase tracking-wider text-ink-500">{m.ddp_by_month_heading()}</p>
+        <div class="mt-2">
+          <MonthlyBars byMonth={detainerStats.by_month} color={MODEL_COLORS["Task Force Model"]} label={m.state_detainers_month_aria({ state: stateName })} span={detainerSpan} />
+        </div>
+        <p class="mt-1 text-xs text-ink-500">{m.ddp_complete_months_note(fullMonthsWindow(detainerSpan))}</p>
+      </div>
+
+      <ul class="mt-5 flex flex-wrap gap-x-4 gap-y-1.5 text-sm">
+        {#each DETAINER_OUTCOME_ORDER as outcome}
+          {#if detainerStats.by_outcome[outcome]}
+            <li class="text-ink-700">
+              <span><span class="font-semibold text-ink-900">{intFmt.format(detainerStats.by_outcome[outcome])}</span> {detainerOutcomeLabel[outcome]()}</span>
+            </li>
+          {/if}
+        {/each}
+      </ul>
+
+      {#if detainerStats.topAgencies.length > 0}
+        <div class="mt-5">
+          <p class="text-xs font-semibold uppercase tracking-wider text-ink-500">{m.state_detainers_top_agencies_heading()}</p>
+          <p class="mt-0.5 text-xs text-ink-500">{m.state_detainers_top_agencies_note()}</p>
+          <ol class="mt-2 divide-y overflow-hidden rounded-lg border" style="border-color: var(--color-paper-200);">
+            {#each detainerStats.topAgencies as top, i (top.slug)}
+              <li>
+                <a
+                  href={localizeHref(`/agency/${top.slug}`)}
+                  class="flex items-center gap-3 px-4 py-2.5 no-underline hover:bg-paper-100"
+                >
+                  <span class="w-5 shrink-0 font-mono text-xs tabular-nums text-ink-500">{i + 1}</span>
+                  <span class="min-w-0 flex-1 truncate text-sm font-semibold text-ink-900">{top.name}</span>
+                  <span class="shrink-0 font-mono text-xs tabular-nums text-ink-700">{intFmt.format(top.total)}</span>
+                </a>
+              </li>
+            {/each}
+          </ol>
+        </div>
+      {/if}
+
+      <p class="mt-4 text-xs italic leading-relaxed text-ink-500">{m.agency_detainers_disclaimer()}</p>
+    </section>
+  {/if}
+
+  <!-- ── ICE arrests (state rollup) ───────────────────────────────────────── -->
+  {#if arrestStats}
+    {@const span = spanWindow(arrestSpan, dateFmt)}
+    <section class="mt-10">
+      <h2 class="font-serif text-lg font-bold text-ink-900 sm:text-xl">{m.state_arrests_heading()}</h2>
+      <p class="mt-2 text-ink-700">
+        <Gloss text={m.state_arrests_intro({ state: stateName })} {seen} />
+      </p>
+      <p class="mt-1 text-sm text-ink-500">
+        {m.agency_detainers_source_dek()}
+        <a
+          href="https://deportationdata.org"
+          target="_blank"
+          rel="noreferrer"
+          class="font-semibold no-underline hover:underline"
+        >{m.agency_detainers_source_short()}</a>.
+      </p>
+
+      <p class="mt-4 font-serif text-3xl font-bold text-ink-900">
+        {intFmt.format(arrestStats.total)}
+        <span class="text-base font-normal text-ink-500">
+          {arrestStats.total === 1 ? m.state_arrests_total_label_one() : m.state_arrests_total_label_other()}
+        </span>
+      </p>
+      <p class="text-xs text-ink-500">{m.state_arrests_window(span)} {m.ddp_counting_rule()}</p>
+
+
+      <div class="mt-5">
+        <p class="text-xs font-semibold uppercase tracking-wider text-ink-500">{m.ddp_by_month_heading()}</p>
+        <div class="mt-2">
+          <MonthlyBars byMonth={arrestStats.by_month} color={MODEL_COLORS["Warrant Service Officer"]} label={m.state_arrests_month_aria({ state: stateName })} span={arrestSpan} />
+        </div>
+        <p class="mt-1 text-xs text-ink-500">{m.ddp_complete_months_note(fullMonthsWindow(arrestSpan))}</p>
+      </div>
+
+      <ul class="mt-5 flex flex-wrap gap-x-4 gap-y-1.5 text-sm">
+        {#each ARREST_CRIMINALITY_ORDER as criminality}
+          {#if arrestStats.by_criminality[criminality]}
+            <li class="text-ink-700">
+              <span><span class="font-semibold text-ink-900">{intFmt.format(arrestStats.by_criminality[criminality])}</span> {arrestCriminalityLabel[criminality]()}</span>
+            </li>
+          {/if}
+        {/each}
+      </ul>
+
+      <p class="mt-4 text-xs italic leading-relaxed text-ink-500">{m.state_arrests_disclaimer()}</p>
+    </section>
+  {/if}
+
   <!-- ── Agency list ──────────────────────────────────────────────────────── -->
   <section id="agencies" class="mt-10 scroll-mt-24">
     <div>
@@ -542,6 +729,13 @@
           <input type="checkbox" bind:checked={moaOnly} class="rounded" />
           {m.state_moa_only()}
         </label>
+        {#if hasRaces}
+          <label class="flex cursor-pointer items-center gap-2 text-sm text-ink-700">
+            <input type="checkbox" bind:checked={raceOnly} class="rounded" />
+            <BallotIcon />
+            {m.state_race_only()}
+          </label>
+        {/if}
         {#if hasFilters}
           <button
             type="button"
@@ -582,27 +776,40 @@
              from the same sortedAgencies array, so a sort chosen at md:+
              carries over if the viewport narrows. -->
         <div class="mt-4 hidden overflow-x-auto rounded-lg border md:block" style="border-color: var(--color-paper-200);">
-          <table class="w-full text-sm">
+          <!-- Fixed column widths, so filtering the rows does not reshuffle the columns. -->
+          <table class="w-full table-fixed text-sm">
+            <colgroup>
+              <col style="width: {hasRaces ? 31 : 39}%;" />
+              <col style="width: 12%;" />
+              <col style="width: 18%;" />
+              <col style="width: 9%;" />
+              <col style="width: 12%;" />
+              <col style="width: {hasRaces ? 6 : 10}%;" />
+              {#if hasRaces}<col style="width: 12%;" />{/if}
+            </colgroup>
             <thead>
               <tr class="border-b text-left" style="border-color: var(--color-paper-200); background: var(--color-paper-100);">
                 <th class="px-3 py-2 text-xs font-bold uppercase tracking-wider sm:px-4 sm:py-3" style="color: var(--color-ink-700);" aria-sort={sortCol === "name" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
-                  <button type="button" on:click={() => setSort("name")} class="flex items-center gap-1 hover:text-ink-900">
+                  <button type="button" on:click={() => setSort("name")} class="flex items-center gap-1 whitespace-nowrap uppercase tracking-wider hover:text-ink-900">
                     {m.state_th_agency()} {sortIcon("name")}
                   </button>
                 </th>
                 <th class="px-2 py-2 text-xs font-bold uppercase tracking-wider sm:px-3 sm:py-3" style="color: var(--color-ink-700);" aria-sort={sortCol === "type" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
-                  <button type="button" on:click={() => setSort("type")} class="flex items-center gap-1 hover:text-ink-900">
+                  <button type="button" on:click={() => setSort("type")} class="flex items-center gap-1 whitespace-nowrap uppercase tracking-wider hover:text-ink-900">
                     {m.state_th_type()} {sortIcon("type")}
                   </button>
                 </th>
                 <th class="px-2 py-2 text-xs font-bold uppercase tracking-wider sm:px-3 sm:py-3" style="color: var(--color-ink-700);">{m.state_th_models()}</th>
                 <th class="px-2 py-2 text-xs font-bold uppercase tracking-wider sm:px-3 sm:py-3" style="color: var(--color-ink-700);" aria-sort={sortCol === "signed" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
-                  <button type="button" on:click={() => setSort("signed")} class="flex items-center gap-1 hover:text-ink-900">
+                  <button type="button" on:click={() => setSort("signed")} class="flex items-center gap-1 whitespace-nowrap uppercase tracking-wider hover:text-ink-900">
                     {m.state_th_signed()} {sortIcon("signed")}
                   </button>
                 </th>
                 <th class="px-2 py-2 text-xs font-bold uppercase tracking-wider sm:px-3 sm:py-3" style="color: var(--color-ink-700);">{m.state_th_population()}</th>
-                <th class="px-2 py-2 text-xs font-bold uppercase tracking-wider sm:px-3 sm:py-3" style="color: var(--color-ink-700);">{m.state_th_moa()}</th>
+                <th class="px-2 py-2 text-center text-xs font-bold uppercase tracking-wider sm:px-3 sm:py-3" style="color: var(--color-ink-700);">{m.state_th_moa()}</th>
+                {#if hasRaces}
+                  <th class="whitespace-nowrap px-2 py-2 text-center text-xs font-bold uppercase tracking-wider sm:px-3 sm:py-3" style="color: var(--color-ink-700);">{m.state_th_race()}</th>
+                {/if}
               </tr>
             </thead>
             <tbody class="divide-y" style="border-color: var(--color-paper-100);">
@@ -624,7 +831,7 @@
                       {#each agency.models as model}
                         <span class="model-badge model-badge--{MODEL_SLUG[model]}">
                           <ModelLink {model} underline={false}
-                            ><span class="sm:hidden">{MODEL_MINI[model] ?? model}</span><span class="hidden sm:inline">{MODEL_SHORT[model] ?? model}</span></ModelLink>
+                            ><span class="xl:hidden">{MODEL_MINI[model] ?? model}</span><span class="hidden xl:inline">{MODEL_SHORT[model] ?? model}</span></ModelLink>
                         </span>
                       {/each}
                     </div>
@@ -635,13 +842,18 @@
                   <td class="px-2 py-2 tabular-nums sm:px-3 sm:py-3" style="color: var(--color-ink-700);">
                     {agency.population ? popFmt.format(agency.population) : "—"}
                   </td>
-                  <td class="px-2 py-2 sm:px-3 sm:py-3">
+                  <td class="px-2 py-2 text-center sm:px-3 sm:py-3">
                     {#if agency.moa_url}
-                      <a href={agency.moa_url} target="_blank" rel="noreferrer" class="text-xs font-semibold no-underline hover:underline">↗</a>
+                      <a href={agency.moa_url} target="_blank" rel="noreferrer" class="inline-flex text-ink-700 no-underline hover:text-ink-900"><DocumentIcon size={18} label={m.state_moa_link({ agency: agency.name })} /></a>
                     {:else}
                       <span class="text-xs" style="color: var(--color-paper-200);">—</span>
                     {/if}
                   </td>
+                  {#if hasRaces}
+                    <td class="px-2 py-2 text-center text-ink-700 sm:px-3 sm:py-3">
+                      {#if races[agency.slug]}<BallotIcon size={18} label={raceTitle(races[agency.slug])} />{/if}
+                    </td>
+                  {/if}
                 </tr>
               {/each}
             </tbody>
@@ -651,11 +863,16 @@
         <div class="mt-4 grid gap-3 md:hidden">
           {#each sortedAgencies as agency (agency.slug)}
             <div class="rounded-lg border p-3" style="border-color: var(--color-paper-200); background: var(--color-paper-50);">
-              <a
-                href={localizeHref(`/agency/${agency.slug}`)}
-                class="font-semibold leading-snug no-underline hover:underline"
-                style="color: var(--color-ink-900);"
-              >{agency.name}</a>
+              <div class="flex items-start justify-between gap-3">
+                <a
+                  href={localizeHref(`/agency/${agency.slug}`)}
+                  class="font-semibold leading-snug no-underline hover:underline"
+                  style="color: var(--color-ink-900);"
+                >{agency.name}</a>
+                {#if races[agency.slug]}
+                  <span class="mt-0.5 text-ink-700"><BallotIcon size={18} label={raceTitle(races[agency.slug])} /></span>
+                {/if}
+              </div>
               {#if agency.city || agency.county}
                 <p class="text-xs" style="color: var(--color-ink-500);">{[agency.city, agency.county].filter(Boolean).join(", ")}</p>
               {/if}
@@ -681,7 +898,7 @@
                   </span>
                 {/if}
                 {#if agency.moa_url}
-                  <a href={agency.moa_url} target="_blank" rel="noreferrer" class="font-semibold no-underline hover:underline">{m.state_th_moa()} ↗</a>
+                  <a href={agency.moa_url} target="_blank" rel="noreferrer" class="inline-flex items-center gap-1 font-semibold no-underline hover:underline"><DocumentIcon />{m.state_th_moa()}</a>
                 {/if}
               </div>
             </div>

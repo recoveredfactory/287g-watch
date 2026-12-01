@@ -8,75 +8,17 @@
   import { getLocale } from "$lib/paraglide/runtime";
   import { localizeHref } from "$lib/localizeHref";
   import { m } from "$lib/paraglide/messages.js";
-  import StateTrendMini from "$lib/components/StateTrendMini.svelte";
-  import StateTopAgencies from "$lib/components/StateTopAgencies.svelte";
   import Gloss from "$lib/components/Gloss.svelte";
   import NewsAiWarning from "$lib/components/NewsAiWarning.svelte";
   import LegislationBadge from "$lib/components/LegislationBadge.svelte";
   import { SHOW_LEGISLATION_STANCE } from "$lib/features";
   import { ogImage } from "$lib/ogImage";
 
-  // Honor the OS reduced-motion setting for the unfurl (a 0ms animation = an
-  // instant open, no growth).
+  // Honor the OS reduced-motion setting when jumping to a state.
   const reduceMotion = browser && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  // Peek clamp height, in px — MUST match the .states-collapsible fallback
-  // `max-height` in the CSS below (6rem). At the news-body's 28.8px line box
-  // (text-base × leading-1.8) that's ~3.3 lines: lines 1–2 stay crisp, and line 3
-  // is shown fading so it clearly reads as "more text below."
-  const PEEK = 96;
-
-  // Jump-free open/close. The bottom section is one persistent element; CSS
-  // clamps it to PEEK when closed. On toggle we animate `max-height` from the
-  // element's CURRENT height (so mid-flight toggles stay smooth) to either its
-  // full content height (scrollHeight ignores the clamp) or back to PEEK — never
-  // via 0, which is what a slide/height-from-0 transition does and reads as a
-  // jump. At rest we clear the inline overrides so CSS governs again. The fade
-  // overlay is a separate CSS concern (the .is-open class), so toggling it can't
-  // disturb this height measurement.
-  const collapsible = (node: HTMLElement, open: boolean) => {
-    let prev = open;
-    let anim: Animation | null = null;
-    const rest = (isOpen: boolean) => {
-      anim = null;
-      node.style.maxHeight = isOpen ? "none" : "";
-      node.style.overflow = isOpen ? "visible" : "";
-    };
-    rest(open);
-    return {
-      update(next: boolean) {
-        if (next === prev) return;
-        prev = next;
-        if (reduceMotion) return rest(next);
-        const from = node.getBoundingClientRect().height;
-        const to = next ? node.scrollHeight : PEEK;
-        node.style.overflow = "hidden";
-        node.style.maxHeight = `${from}px`;
-        anim?.cancel();
-        anim = node.animate(
-          [{ maxHeight: `${from}px` }, { maxHeight: `${to}px` }],
-          { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
-        );
-        anim.onfinish = () => rest(next);
-      },
-      destroy: () => anim?.cancel(),
-    };
-  };
-
-  // Split the rendered summary HTML after its first paragraph, so the mobile
-  // layout can tuck the trend chart in right there (desktop keeps it in the side
-  // rail). Returns [firstBlock, rest]; if there's no </p> (shouldn't happen), the
-  // whole thing is the first block and rest is empty.
-  const splitFirstPara = (html: string | undefined): [string, string] => {
-    if (!html) return ["", ""];
-    const end = html.indexOf("</p>");
-    if (end === -1) return [html, ""];
-    const cut = end + "</p>".length;
-    return [html.slice(0, cut), html.slice(cut)];
-  };
-
   export let data: PageData;
-  $: ({ rows, trendMonths } = data);
+  $: ({ rows } = data);
 
   // "rank" keeps the server's own order (agency count, then population, then name).
   let query = "";
@@ -97,13 +39,25 @@
   const localeTag = getLocale() === "es" ? "es-MX" : "en-US";
   const intFmt = new Intl.NumberFormat(localeTag);
   const popFmt = new Intl.NumberFormat(localeTag, { notation: "compact", maximumFractionDigits: 1 });
-  const dateFmt = new Intl.DateTimeFormat(localeTag, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
-  const monthFmt = new Intl.DateTimeFormat(localeTag, { month: "short", year: "2-digit", timeZone: "UTC" });
-  const monthLabel = (ym: string | undefined) => (ym ? monthFmt.format(new Date(`${ym}-01`)) : "");
+  // "1.3 million" in the dek, where the short "1.3M" would read as shorthand.
+  const popWordsFmt = new Intl.NumberFormat(localeTag, { notation: "compact", compactDisplay: "long", maximumFractionDigits: 1 });
+  // Spanish puts "de" between "millones" and the noun ("20.3 millones de personas") but not after "mil".
+  // Below a million, "438,600 people" reads better than "438.6 thousand people".
+  const popWords = { format: (n: number) => (n >= 1_000_000 ? popWordsFmt.format(n) + (getLocale() === "es" ? " de" : "") : intFmt.format(Math.round(n / 100) * 100)) };
 
-  // Per-card last-built date (the real built_at from the program), formatted in
-  // the active locale. Each state carries its own freshness now.
-  const builtDate = (built: string) => (built ? dateFmt.format(new Date(built)) : "");
+  // The dek messages mark their bold runs with **…**; the figures go in as plain
+  // text, so nothing in them is read as markup.
+  type Part = { text: string; bold: boolean };
+  const boldRuns = (s: string): Part[] => s.split("**").map((text, i) => ({ text, bold: i % 2 === 1 })).filter((p) => p.text);
+  // One sentence for a state's topline figures, dropping the clauses it has no figure for.
+  function dekParts(row: { stateName: string; agencyCount: number; populationServed: number | null }, pct: string | null): Part[] {
+    const base = { state: row.stateName, count: intFmt.format(row.agencyCount), agencies: row.agencyCount === 1 ? m.state_agency_one() : m.state_agency_other() };
+    if (pct !== null && row.populationServed) return boldRuns(m.states_index_dek_full({ ...base, pct, people: popWords.format(row.populationServed) }));
+    if (pct !== null) return boldRuns(m.states_index_dek_pct({ ...base, pct }));
+    if (row.populationServed) return boldRuns(m.states_index_dek_people({ ...base, people: popWords.format(row.populationServed) }));
+    return boldRuns(m.states_index_dek_count(base));
+  }
+
 
   // "% of local LE agencies" for a card — rounded whole percent, "<1" for
   // participating states that round to 0, null when there's no LEE denominator.
@@ -112,8 +66,6 @@
     const p = Math.round((num / denom) * 100);
     return num > 0 && p === 0 ? "<1" : String(p);
   };
-  $: trendStart = monthLabel(trendMonths?.[0]);
-  $: trendEnd = monthLabel(trendMonths?.at(-1));
   $: metaTitle = m.states_index_meta_title();
   $: metaDescription = m.states_index_meta_description({ count: intFmt.format(rows.length) });
 
@@ -143,24 +95,6 @@
     w.umami?.track?.(event, data);
   };
 
-  // Per-row expand state. Expand-all only targets rows that actually have a full
-  // body to reveal (the TL;DR is always visible).
-  let expanded: Set<string> = new Set();
-  const toggle = (abbr: string) => {
-    const next = new Set(expanded);
-    const opening = !next.has(abbr);
-    opening ? next.add(abbr) : next.delete(abbr);
-    expanded = next;
-    // Fire only on open — the "read the summary" engagement signal.
-    if (opening) track("states_index_read_summary", { state: abbr });
-  };
-  $: expandable = filteredRows.filter((r) => r.news?.body_html || r.topAgencies.length);
-  const expandAll = () => {
-    expanded = new Set(expandable.map((r) => r.abbr));
-    track("states_index_expand_all", { count: expandable.length });
-  };
-  const collapseAll = () => (expanded = new Set());
-  $: allExpanded = expandable.length > 0 && expandable.every((r) => expanded.has(r.abbr));
 
   // ── "Jump to your state" ────────────────────────────────────────────────────
   // Client-side geo (same lookup as the homepage hero) resolves the viewer's
@@ -190,10 +124,7 @@
     const abbr = detectedState;
     if (!abbr) return;
     track("states_index_jump_detected", { state: abbr });
-    // Open the card so its summary is visible on arrival. Its top anchor doesn't
-    // move as it expands (growth is downward), so we can scroll right away.
     if (query) query = "";
-    if (canExpandRow(abbr)) expanded = new Set(expanded).add(abbr);
     const scroll = () => {
       document
         .getElementById(`state-${abbr}`)
@@ -201,14 +132,10 @@
       justJumped = abbr;
       setTimeout(() => justJumped === abbr && (justJumped = null), 1800);
     };
-    // One frame so the just-opened card is laid out before we scroll to it.
+    // One frame so a just-cleared search has laid the card out before we scroll to it.
     requestAnimationFrame(scroll);
   };
 
-  const canExpandRow = (abbr: string) => {
-    const r = rows.find((row) => row.abbr === abbr);
-    return Boolean(r?.news?.body_html) || (r?.topAgencies.length ?? 0) > 0;
-  };
 </script>
 
 <svelte:head>
@@ -264,13 +191,6 @@
         <option value="name">{m.browse_sort_name()}</option>
         <option value="population">{m.browse_sort_population_opt()}</option>
       </select>
-      <button
-        type="button"
-        on:click={allExpanded ? collapseAll : expandAll}
-        class="rounded-full border border-paper-200 px-3 py-1.5 text-sm font-medium text-ink-700 transition-colors hover:border-ink-700 hover:text-ink-900"
-      >
-        {allExpanded ? m.states_index_collapse_all() : m.states_index_expand_all()}
-      </button>
     </div>
 
     <!-- Geo "jump to your state" banner — shows once client-side geo resolves to
@@ -319,16 +239,13 @@
   {/if}
   <div class="mt-8 space-y-4">
     {#each filteredRows as row (row.abbr)}
-      {@const isExp = expanded.has(row.abbr)}
-      {@const canExpand = Boolean(row.news?.body_html) || row.topAgencies.length > 0}
       {@const leePct = leePctLabel(row.localLeAgencies, row.localParticipating)}
       <article
         id={`state-${row.abbr}`}
         class="scroll-mt-24 rounded-lg border border-paper-200 bg-paper-50 p-5 shadow-sm transition duration-300 sm:p-6"
         style={justJumped === row.abbr ? "border-color: #C87899; box-shadow: 0 0 0 2px #C87899;" : ""}
       >
-        <!-- Topline header: the whole row goes to the state page; the chevron is
-             its own control (stopPropagation) that toggles the card. -->
+        <!-- Topline header: the whole row goes to the state page. -->
         <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
         <div
           class="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1"
@@ -338,24 +255,6 @@
             goto(localizeHref(`/state/${row.abbr.toLowerCase()}`));
           }}
         >
-          {#if canExpand}
-            <button
-              type="button"
-              on:click|stopPropagation={() => toggle(row.abbr)}
-              aria-expanded={isExp}
-              aria-controls={`exp-${row.abbr}`}
-              aria-label={m.states_index_toggle_preview({ state: row.stateName })}
-              class="-ml-2 -mr-3 shrink-0 rounded-full bg-transparent p-3 transition-colors hover:bg-paper-200"
-            >
-              <svg
-                viewBox="0 0 20 20"
-                fill="currentColor"
-                class="h-3 w-3 text-ink-500 transition-transform"
-                style="transform: rotate({isExp ? 90 : 0}deg);"
-                aria-hidden="true"
-              ><path d="M6 4l8 6-8 6V4z" /></svg>
-            </button>
-          {/if}
           <h2 class="font-serif text-lg font-bold sm:text-xl">
             <a
               href={localizeHref(`/state/${row.abbr.toLowerCase()}`)}
@@ -363,61 +262,33 @@
               aria-label={m.states_index_open_state({ state: row.stateName })}
             >{row.stateName}</a>
           </h2>
-          <div class="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink-700">
+          <div class="flex w-full flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink-700 sm:ml-auto sm:w-auto">
             {#if SHOW_LEGISLATION_STANCE && row.legislation}
               <LegislationBadge legislation={row.legislation} />
-            {/if}
-            <span>
-              <span class="font-semibold text-ink-900">{intFmt.format(row.agencyCount)}</span>
-              {row.agencyCount === 1 ? m.state_agency_one() : m.state_agency_other()}
-            </span>
-            {#if leePct !== null}
-              <span>
-                <span class="font-semibold text-ink-900">{leePct}%</span>
-                {m.states_index_local_le_pct()}
-              </span>
             {/if}
             {#each MODEL_ORDER as model}
               {#if row.modelCounts[model]}
                 <span class="flex items-center gap-1.5">
-                  <span class="inline-block h-2 w-2 rounded-full" style="background: {MODEL_COLORS[model]};"></span>
+                  <span class="inline-block h-2 w-2 rounded-[1px]" style="background: {MODEL_COLORS[model]};"></span>
                   <span class="font-semibold text-ink-900">{row.modelCounts[model]}</span>
                   {MODEL_SHORT[model]}
                 </span>
               {/if}
             {/each}
-            {#if row.populationServed}
-              <span>
-                <span class="font-semibold text-ink-900">{popFmt.format(row.populationServed)}</span>
-                {m.state_covered()}
-              </span>
-            {/if}
           </div>
         </div>
 
-        <!-- Block A (always): the quick take beside the map — TL;DR on the left
-             (wider ~2/3), state map on the right. Stacks on mobile. Tapping
-             anywhere in it toggles the card open/closed — a convenience layer
-             over the real toggle button below (which keeps the keyboard/AT
-             path). Clicks on links and active text selections pass through. -->
-        <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-        <div
-          class="mt-4 sm:grid sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:items-start sm:gap-10 {canExpand
-            ? 'cursor-pointer'
-            : ''}"
-          on:click={(e) => {
-            if (!canExpand) return;
-            if (e.target instanceof Element && e.target.closest("a, button")) return;
-            if (window.getSelection()?.toString()) return;
-            toggle(row.abbr);
-          }}
-        >
+        <!-- The topline figures as one sentence. -->
+        <p class="mt-2 text-sm text-ink-700">{#each dekParts(row, leePct) as part}{#if part.bold}<b class="font-semibold text-ink-900">{part.text}</b>{:else}{part.text}{/if}{/each}</p>
+
+        <!-- The quick take beside the map: TL;DR on the left (wider, ~2/3), the
+             state map on the right. Stacks on mobile. The full summary lives on
+             the state page; "Read more" goes there. -->
+        <div class="mt-4 sm:grid sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:items-start sm:gap-10">
           <div class="min-w-0">
             {#if row.news}
-              <!-- This state's own last-built date, ahead of the summary (the
-                   stance pill rides up in the card's topline figures). -->
+              <!-- Who wrote the summary, ahead of it. -->
               <p class="mb-2 text-xs italic text-ink-500">
-                {m.news_updated({ date: builtDate(row.news.built_at) })} ·
                 {m.news_generated_with()}
                 <a
                   href="https://promptql.io"
@@ -442,183 +313,21 @@
           </div>
         </div>
 
-        {#if row.spark || canExpand}
-          {@const hasRail = Boolean(row.spark) || row.topAgencies.length > 0}
-          {@const gridCls = hasRail
-            ? "sm:grid sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:items-start sm:gap-10"
-            : ""}
-
-          <!-- Bottom-section body (narrative left, chart + agencies right). Kept
-               fully rendered in both states — the collapse just clamps it — so
-               the open/close animation has no content popping in or out. -->
-          {#snippet bottomInner()}
-            {@const [firstPara, restHtml] = splitFirstPara(row.news?.body_html)}
-            {#if row.news?.body_html}
-              <div class="min-w-0 {hasRail ? 'sm:col-start-1 sm:row-start-1' : ''}">
-                <div class="news-prose news-body max-w-prose">
-                  {@html firstPara}
-                  {#if row.spark}
-                    <!-- Mobile only: the trend chart sits right after the first
-                         paragraph. On desktop it lives in the side rail below, so
-                         this copy is hidden there (sm:hidden). -->
-                    <div class="mb-5 aspect-[2/1] w-full sm:hidden">
-                      <StateTrendMini
-                        series={row.spark}
-                        startLabel={trendStart}
-                        endLabel={trendEnd}
-                        label={m.states_index_spark_aria({ state: row.stateName })}
-                      />
-                    </div>
-                  {/if}
-                  {@html restHtml}
-                </div>
-                <p class="mt-4 text-sm">
-                  <a
-                    href={localizeHref(`/state/${row.abbr.toLowerCase()}`)}
-                    class="font-medium text-ink-700 underline decoration-paper-200 underline-offset-2 hover:text-ink-900"
-                  >{m.states_index_explore_state({ state: row.stateName })}
-                    <span aria-hidden="true">→</span></a>
-                </p>
-              </div>
-            {/if}
-            {#if hasRail}
-              <!-- On mobile the chart has moved inline (above), so this rail only
-                   carries the agencies there; drop its top margin when it has no
-                   mobile content to avoid a stray gap. -->
-              <div class="sm:col-start-2 sm:row-start-1 sm:mt-0 {row.topAgencies.length ? 'mt-4' : ''}">
-                {#if row.spark}
-                  <!-- Desktop rail chart (hidden on mobile — shown inline above). -->
-                  <div class="hidden aspect-[2/1] w-full sm:block">
-                    <StateTrendMini
-                      series={row.spark}
-                      startLabel={trendStart}
-                      endLabel={trendEnd}
-                      label={m.states_index_spark_aria({ state: row.stateName })}
-                    />
-                  </div>
-                {/if}
-                {#if row.topAgencies.length}
-                  <div class="mt-6">
-                    <StateTopAgencies agencies={row.topAgencies} abbr={row.abbr} total={row.agencyCount} />
-                  </div>
-                {/if}
-              </div>
-            {/if}
-          {/snippet}
-
-          <!-- Read-more is anchored right after the quick-take row and stays put:
-               the whole bottom section unfurls below it (like the state page's
-               toggle-under-the-lead). Collapsed, that section is a single faded,
-               clipped tease — the chart included — as the inducement to click. -->
-          {#if canExpand}
-            <div class="mt-5 flex items-center gap-3">
-              <span class="h-px flex-1 bg-paper-200" aria-hidden="true"></span>
-              <button
-                type="button"
-                class="news-toggle"
-                on:click={() => toggle(row.abbr)}
-                aria-expanded={isExp}
-                aria-controls={`exp-${row.abbr}`}
-              >
-                {isExp ? m.states_index_hide_summary() : m.states_index_read_summary()}
-                <span class="news-chev" class:rotate-180={isExp} aria-hidden="true">▾</span>
-              </button>
-              <span class="h-px flex-1 bg-paper-200" aria-hidden="true"></span>
-            </div>
-          {/if}
-
-          <!-- Bottom section: chart-only rows (no summary/agencies to open) just
-               show; everything else is one persistent element the `collapsible`
-               action grows/shrinks between the peek clamp and full height, with a
-               fade overlay (`.is-open`) lifting as it opens. `inert` keeps the
-               clamped tease out of the tab order. -->
-          {#if !canExpand}
-            <div class="mt-4 {gridCls}">{@render bottomInner()}</div>
-          {:else}
-            <!-- Tapping the clamped tease opens the card (open-only — closing
-                 stays on the buttons and Block A). The handler sits on this
-                 wrapper because `inert` removes the collapsible itself from
-                 hit-testing while closed; clicks fall through to here. -->
-            <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-            <div
-              class={isExp ? "" : "cursor-pointer"}
-              on:click={(e) => {
-                if (isExp) return;
-                if (e.target instanceof Element && e.target.closest("a, button")) return;
-                if (window.getSelection()?.toString()) return;
-                toggle(row.abbr);
-              }}
-            >
-              <div
-                id={`exp-${row.abbr}`}
-                class="states-collapsible mt-4 {gridCls}"
-                class:is-open={isExp}
-                use:collapsible={isExp}
-                inert={!isExp}
-              >
-                {@render bottomInner()}
-              </div>
-            </div>
-          {/if}
-
-          {#if isExp && canExpand}
-            <!-- Foot collapse (like the state page) so a long expanded card
-                 doesn't force a scroll back up to close it. -->
-            <div class="mt-6 flex items-center gap-3">
-              <span class="h-px flex-1 bg-paper-200" aria-hidden="true"></span>
-              <button
-                type="button"
-                class="news-toggle"
-                on:click={() => toggle(row.abbr)}
-                aria-expanded={isExp}
-                aria-controls={`exp-${row.abbr}`}
-              >
-                {m.states_index_hide_summary()}
-                <span class="news-chev rotate-180" aria-hidden="true">▾</span>
-              </button>
-              <span class="h-px flex-1 bg-paper-200" aria-hidden="true"></span>
-            </div>
-          {/if}
-        {/if}
+        <!-- "Read more" goes to the state's own page, where the full summary, chart
+             and agency list live. With a summary it lands on #news, which the state
+             page opens and scrolls to; without one, the top of the page. -->
+        <div class="mt-5 flex items-center gap-3">
+          <span class="h-px flex-1 bg-paper-200" aria-hidden="true"></span>
+          <a
+            href={localizeHref(`/state/${row.abbr.toLowerCase()}${row.news?.body_html ? "#news" : ""}`)}
+            class="news-toggle no-underline"
+            on:click={() => track("states_index_read_more", { state: row.abbr })}
+          >
+            {m.states_index_read_more()} <span aria-hidden="true">→</span>
+          </a>
+          <span class="h-px flex-1 bg-paper-200" aria-hidden="true"></span>
+        </div>
       </article>
     {/each}
   </div>
 </main>
-
-<style>
-  /* Collapsible bottom section. Closed, it's clamped to a short peek of the
-     narrative + chart (this fallback max-height is what the `collapsible` action
-     animates to/from — keep the px in the script's PEEK in sync). A gradient
-     overlay fades the clamped bottom into the card so it reads as a tease; the
-     overlay lifts (opacity → 0) as the section opens. Height is driven entirely
-     by inline styles from the action, so the .is-open class only governs the
-     fade and never disturbs the height measurement. */
-  .states-collapsible {
-    position: relative;
-    /* ~3.3 lines of news-body (28.8px line box): lines 1–2 crisp, line 3 shown
-       fading — enough of it visible to read as text and signal "more below." */
-    max-height: 6rem;
-    overflow: hidden;
-  }
-  .states-collapsible::after {
-    content: "";
-    position: absolute;
-    inset-inline: 0;
-    bottom: 0;
-    /* Transparent edge sits at the start of line 3 (6rem − 2.4rem = 3.6rem ≈ 2
-       lines), so lines 1–2 read clean and only line 3 fades out. */
-    height: 2.4rem;
-    background: linear-gradient(to bottom, transparent, var(--color-paper-50));
-    pointer-events: none;
-    opacity: 1;
-    transition: opacity 240ms ease;
-  }
-  .states-collapsible.is-open::after {
-    opacity: 0;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .states-collapsible::after {
-      transition: none;
-    }
-  }
-</style>

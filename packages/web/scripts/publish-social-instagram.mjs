@@ -34,6 +34,7 @@
 //   --date <YYYY-MM-DD>    snapshot date for the caption (default: $SNAPSHOT_DATE
 //                          env, else read from the local agency_index.json)
 //   --video-url <url>      use this URL instead of resolving the bucket
+//   --cover-url <url>      a public image to use as the Reel's cover
 //   --api-version <v>      Graph API version (default v25.0)
 import { createHmac } from "node:crypto";
 import { notify } from "./social-notify.mjs";
@@ -67,10 +68,13 @@ const SITE = process.env.WEB_DOMAIN || "287g.recoveredfactory.net";
 const date = snapshotDate(valueOf("--date"));
 const caption = valueOf("--caption") || process.env.CAPTION_DESCRIPTION || igCaption(date, SITE);
 const video = await resolveVideoUrl(lang, valueOf("--video-url"));
+const cover = valueOf("--cover-url");
 
-const token = process.env.INSTAGRAM_ACCESS_TOKEN;
-const igUserId = process.env.INSTAGRAM_USER_ID;
-const appSecret = process.env.INSTAGRAM_APP_SECRET;
+// Trimmed: a pasted secret can carry a newline, and appsecret_proof is an HMAC
+// of the exact token under the exact secret, so one stray byte breaks it.
+const token = process.env.INSTAGRAM_ACCESS_TOKEN?.trim();
+const igUserId = process.env.INSTAGRAM_USER_ID?.trim();
+const appSecret = process.env.INSTAGRAM_APP_SECRET?.trim() || undefined;
 
 // Graph requires appsecret_proof when the app has "Require app secret" enabled.
 // Attach it whenever the secret is available — harmless if not required.
@@ -105,7 +109,28 @@ async function previewAccount() {
     const me = await graphGet(igUserId, "username,name");
     return me.username ? `@${me.username}${me.name ? ` (${me.name})` : ""} [${igUserId}]` : `id ${igUserId}`;
   } catch (e) {
-    return `(couldn't resolve: ${e?.message || e})`;
+    const msg = e?.message || String(e);
+    if (/appsecret_proof/i.test(msg)) await diagnoseProof();
+    return `(couldn't resolve: ${msg})`;
+  }
+}
+
+// "Invalid appsecret_proof" means the secret isn't the secret of the token's
+// app. Say which app the token belongs to (asked without a proof, which works
+// unless the app requires one) and the secret's shape, never either value.
+async function diagnoseProof() {
+  const shape = appSecret ? `${appSecret.length} chars, ${/^[0-9a-f]+$/i.test(appSecret) ? "hex" : "NOT hex"}` : "unset";
+  console.log(`  appsecret_proof check — INSTAGRAM_APP_SECRET: ${shape} (an app secret is 32 hex chars)`);
+  try {
+    const res = await fetch(`${GRAPH}/app?${new URLSearchParams({ access_token: token, fields: "id,name" })}`);
+    const json = await res.json().catch(() => ({}));
+    console.log(
+      res.ok
+        ? `  the token belongs to app "${json.name}" (${json.id}); the secret must be that app's (App settings → Basic)`
+        : `  couldn't read the token's app without a proof: ${json?.error?.message || res.status}`,
+    );
+  } catch (e) {
+    console.log(`  couldn't read the token's app: ${e?.message || e}`);
   }
 }
 const accountLine = await previewAccount();
@@ -116,6 +141,7 @@ console.log(`  stage:    ${stage}`);
 console.log(`  account:  ${accountLine}`);
 console.log(`  language: ${lang}`);
 console.log(`  video:    ${video || "(UNRESOLVED — run via sst shell, or pass --video-url)"}`);
+if (cover) console.log(`  cover:    ${cover}`);
 console.log("  caption:  |");
 for (const line of caption.split("\n")) console.log(`    ${line}`);
 if (confirm) console.log("\n  ⚠️ Instagram has no private mode — this posts a PUBLIC Reel.");
@@ -140,6 +166,7 @@ try {
     video_url: video,
     caption,
     share_to_feed: "true",
+    ...(cover ? { cover_url: cover } : {}),
   });
   if (!creationId) die("No container id returned.");
   console.log(`  container: ${creationId}`);

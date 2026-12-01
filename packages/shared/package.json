@@ -1,0 +1,10 @@
+{
+  "name": "shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Small modules the site and the MCP server both need: slug redirects, MOA document resolution, state names, roster history helpers, the interstates model.",
+  "exports": {
+    "./*": "./src/*.ts"
+  }
+}

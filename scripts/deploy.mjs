@@ -12,8 +12,9 @@
 // Flags:
 //   --stage <name>   required. prod | staging (asset steps only support these).
 //   --bake-og        after deploy: bake OG cards, then publish them to the bucket.
-//   --bake-video     after deploy: bake the map videos — the square map-only cut
-//                    and the vertical map+trend cut (en + es each) — then publish.
+//   --bake-video     after deploy: bake the map videos — the square map-only cut,
+//                    the vertical map+trend cut and the new-agencies Reel (en +
+//                    es each) — then publish.
 //   --no-deploy      skip `sst deploy` — only run the selected bake/publish steps.
 //   --url <base>     override the site base URL to bake against. Default is
 //                    https://<WEB_DOMAIN|WEB_STAGING_DOMAIN> read from .env
@@ -114,7 +115,7 @@ if (bakeOg) {
 
 if (bakeVideo) {
   const base = baseUrl();
-  // All four cuts (square + vertical, en + es) bake concurrently — each writes
+  // All six cuts (square, vertical, Reel; en + es) bake concurrently — each writes
   // its own frames dir / palette / outputs, so there's no collision. On a GPU
   // runner this is a big win; under software GL it still uses spare cores.
   const cuts = [
@@ -122,6 +123,8 @@ if (bakeVideo) {
     ["bake:map-video", "es", `${base}/es`],
     ["bake:map-trend-video", "en", `${base}/en/video/national`],
     ["bake:map-trend-video", "es", `${base}/es/video/national`],
+    ["bake:new-agencies-video", "en", `${base}/en/video/new-agencies`],
+    ["bake:new-agencies-video", "es", `${base}/es/video/new-agencies`],
   ];
   console.log(`\n▶ Baking ${cuts.length} cuts in parallel…`);
   const results = await Promise.allSettled(

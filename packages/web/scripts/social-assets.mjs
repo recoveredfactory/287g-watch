@@ -23,6 +23,18 @@ export async function assetBaseUrl() {
   return null;
 }
 
+// The bucket's name, for writes (the social job's posted record). Same order as
+// assetBaseUrl.
+export async function archiveBucket() {
+  try {
+    const { Resource } = await import("sst");
+    if (Resource?.MapArchive?.name) return Resource.MapArchive.name;
+  } catch {
+    /* not under sst shell — fall through */
+  }
+  return process.env.MAP_ARCHIVE_BUCKET || null;
+}
+
 // The public `-latest` cut for a language, or an explicit override. null when the
 // bucket can't be resolved (e.g. run outside `sst shell` with no env fallback).
 export async function resolveVideoUrl(lang, override) {

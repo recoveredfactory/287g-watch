@@ -54,6 +54,7 @@ const LANGS = ["en", "es"];
 const MP4 = { ext: "mp4", type: "video/mp4" };
 const GIF = { ext: "gif", type: "image/gif" };
 const PNG = { ext: "png", type: "image/png" };
+const JSON_ = { ext: "json", type: "application/json" };
 
 // Each asset group bakes to `<prefix>-<lang>.<ext>` and publishes to
 // `<prefix>-latest-<lang>.<ext>` (+ a dated-hash archive copy).
@@ -64,10 +65,15 @@ const PNG = { ext: "png", type: "image/png" };
 //   expansion  — the 9:16 "network expansion" card (bake:surge --only=card).
 //                Optional: the /downloads network-expansion cut. Baked EN + ES
 //                by the surge script into expansion-<lang>.{mp4,gif}.
+//   new-agencies — the week's-signings Reel (bake:new-agencies-video, #351):
+//                the video and its GIF (#367), its cover, and the JSON the
+//                social job posts from (the ICE update it covers + the
+//                caption). Optional.
 const ASSETS = [
   { prefix: "map", bake: "map-video", required: true, formats: [MP4, GIF, PNG] },
   { prefix: "map-trend", bake: "map-trend-video", required: false, formats: [MP4, GIF] },
   { prefix: "expansion", bake: "surge --only=card", required: false, formats: [MP4, GIF] },
+  { prefix: "new-agencies", bake: "new-agencies-video", required: false, formats: [MP4, GIF, PNG, JSON_] },
 ];
 
 const bucket = await bucketName();

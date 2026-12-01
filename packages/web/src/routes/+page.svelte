@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { PageData } from "./$types";
-  import { MODEL_COLORS, MODEL_TEXT_COLORS, MODEL_DARK_COLORS, MODEL_SLUG, MODEL_ORDER, MODEL_SHORT } from "$lib/colors";
-  import { STATE_NAMES } from "$lib/states";
+  import { MODEL_COLORS, MODEL_TEXT_COLORS, MODEL_DARK_COLORS, MODEL_SLUG, MODEL_ORDER, MODEL_SHORT, MODEL_MINI, modelChipStyle } from "$lib/colors";
+  import { STATE_NAMES, TERRITORIES } from "$lib/states";
+  import { slide } from "svelte/transition";
+  import { prefersReducedMotion } from "$lib/reducedMotion";
   import NationalMap from "$lib/components/NationalMap.svelte";
   import MapTimelineScrubber from "$lib/components/MapTimelineScrubber.svelte";
   import TrendCharts from "$lib/components/TrendCharts.svelte";
@@ -32,7 +34,9 @@
   const localeTag = getLocale() === "es" ? "es-MX" : "en-US";
   const intFmt = new Intl.NumberFormat(localeTag);
   const dateFmt = new Intl.DateTimeFormat(localeTag, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+  const leadDateFmt = new Intl.DateTimeFormat(localeTag, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
   const popFmt = new Intl.NumberFormat(localeTag, { notation: "compact", maximumFractionDigits: 1 });
+  const shortDateFmt = new Intl.DateTimeFormat(localeTag, { month: "short", day: "numeric", timeZone: "UTC" });
   // Overlay-only: round to the nearest million. The tweened value updates
   // many times per second; one-decimal precision makes the trailing digit
   // flicker. Whole-million steps still feel like a counter ticking up.
@@ -117,20 +121,79 @@
   // model.maxIdx specifically, not the live `cursorIdx`, so the strip always
   // shows the true current total and doesn't wobble if someone scrubs the
   // timeline elsewhere on the page.
-  $: statesWithAgencies = Object.keys(data.stateCounts).length;
+  $: statesWithAgencies = Object.keys(data.stateCounts).filter((s) => !TERRITORIES.has(s)).length;
   $: totalAgencies = activeCountAt(model, model.maxIdx);
   $: nationalPopulationServed = coveredPopAt(model, model.maxIdx) || null;
   $: nationalLocalPopulation = Object.values(data.stateMeta).reduce((sum, s) => sum + (s.state_local_population ?? 0), 0) || null;
 
   // Top states by NEW agreements in the trailing 30 days (built on the server).
   $: topStatesByAgencyCount = data.topStates;
+  // The top five show; the rest of the states with a signing in the window
+  // unfurl on request (#349).
+  const TOP_STATES_SHOWN = 5;
+  let showAllTopStates = false;
+  $: visibleTopStates = showAllTopStates ? topStatesByAgencyCount : topStatesByAgencyCount.slice(0, TOP_STATES_SHOWN);
 
   // The map's dots come from cached files shared with the state and agency maps
   // (#308). It mounts once they're in, so its first idle (window.__mapReady,
   // which the OG and video bakes wait on) already has every dot.
   let mapPoints: { agencies: MapPoint[]; terminated: TerminatedPoint[] } | null = null;
-  // Which row's model breakdown is open — one at a time, click to toggle.
+  // Which row is open — one at a time, click to toggle.
   let expandedTopState: string | null = null;
+
+  const track = (event: string, props?: Record<string, unknown>) => {
+    if (typeof window === "undefined") return;
+    const w = window as unknown as { umami?: { track?: (e: string, d?: Record<string, unknown>) => void } };
+    w.umami?.track?.(event, props);
+  };
+  const toggleTopState = (abbr: string) => {
+    const opening = expandedTopState !== abbr;
+    expandedTopState = opening ? abbr : null;
+    if (opening) track("home_leaderboard_expand", { state: abbr });
+  };
+  const toggleAllTopStates = () => {
+    showAllTopStates = !showAllTopStates;
+    if (showAllTopStates) {
+      track("home_leaderboard_show_all", { states: topStatesByAgencyCount.length });
+    } else if (expandedTopState && !topStatesByAgencyCount.slice(0, TOP_STATES_SHOWN).some((s) => s.abbr === expandedTopState)) {
+      expandedTopState = null;
+    }
+  };
+
+  // How far readers get and what they touch (#349). Section views and the
+  // timeline fire at most once per page view, so the event count stays small.
+  const trackedOnce = new Set<string>();
+  const trackOnce = (event: string, props?: Record<string, unknown>) => {
+    const key = `${event} ${JSON.stringify(props ?? {})}`;
+    if (trackedOnce.has(key)) return;
+    trackedOnce.add(key);
+    track(event, props);
+  };
+  // The count card's replay sets `playing` too; both count as a play.
+  $: if (timelinePlaying) trackOnce("home_map_timeline_play");
+  const onScrub = (e: Event) => {
+    if ((e.target as HTMLElement).matches('input[type="range"]')) trackOnce("home_map_scrub");
+  };
+  const onChartChange = (e: Event) => {
+    const target = e.target as HTMLElement;
+    if (target instanceof HTMLSelectElement) track("home_chart_state_select", { state: target.value || "US" });
+  };
+  onMount(() => {
+    // A section counts as seen once most of it, or half the screen's worth of it, is in view.
+    const seen = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          if (!e.isIntersecting) continue;
+          if (e.intersectionRatio < 0.4 && e.intersectionRect.height < window.innerHeight * 0.5) continue;
+          trackOnce("home_section_view", { section: (e.target as HTMLElement).dataset.homeSection });
+          seen.unobserve(e.target);
+        }
+      },
+      { threshold: [0.1, 0.25, 0.4] },
+    );
+    document.querySelectorAll<HTMLElement>("[data-home-section]").forEach((el) => seen.observe(el));
+    return () => seen.disconnect();
+  });
 
   // Geo-aware participation callout. Renders once client-side geo resolves.
   // FL gets a distinct message because SB 168 (2019) mandates 287(g)
@@ -260,200 +323,235 @@
 
 <main id="main-content">
 
-  <!-- ── Hero ─────────────────────────────────────────────────────────────── -->
-  <section class="border-b px-4 py-6 sm:px-6 sm:py-8" style="border-color: var(--color-paper-200); background: var(--color-paper-50);">
+  <!-- ── Hero ───────────────────────────────────────────────────────────────
+       Headline and lead only; the summary figures moved down beside the
+       growth chart they total up (#349). -->
+  <section class="border-b px-4 py-5 sm:px-6 sm:py-6" style="border-color: var(--color-paper-200); background: var(--color-paper-50);">
     <div class="mx-auto max-w-6xl">
-      <h1
-        class="text-[length:var(--text-display)] font-black leading-[1.05] tracking-[-0.01em]"
-        style="color: var(--color-ink-900); text-wrap: balance; max-width: 16ch;"
-      >
-        {m.home_hero_headline_line1()} {m.home_hero_headline_line2()}
-      </h1>
-      <p class="prose-editorial mt-5 max-w-2xl text-[length:var(--text-body-lg)] sm:mt-6">
-        <Gloss text={m.home_hero_lead()} />
-      </p>
-
-      {#if userStateCallout}
-        <p class="mt-4 max-w-2xl border-l-4 border-[#BE6079] bg-rose-50/40 px-3 py-2 text-sm sm:mt-5" style="color: var(--color-ink-700);">
-          <Gloss text={userStateCallout} html={true} />
+      <div style="container-type: inline-size;">
+        <!-- Two lines at every width, one phrase each (#349). On phones the size
+             comes down until the longer phrase fits the column (EN line 1 is
+             14.26 em; 14.9 leaves a margin), so it never breaks onto three;
+             wider screens keep the display size. -->
+        <h1
+          class="font-black leading-[1.05] tracking-[-0.01em]"
+          style="color: var(--color-ink-900); font-size: min(var(--text-display), 100cqi / 14.9);"
+        >
+          <span class="block" style="text-wrap: balance;">{m.home_hero_headline_line1()}</span>
+          <span class="block" style="text-wrap: balance;">{m.home_hero_headline_line2()}</span>
+        </h1>
+        <p class="prose-editorial mt-3 text-[length:var(--text-body-lg)] !leading-snug sm:mt-4" style="text-wrap: pretty;">
+          <Gloss text={data.snapshotDate ? m.home_hero_lead_dated({ date: leadDateFmt.format(new Date(data.snapshotDate)) }) : m.home_hero_lead()} />
         </p>
-      {/if}
 
-      <!-- Big-number stats removed (#163): agencies + population are already
-           shown on the map overlay, and the block read as plain/redundant.
-           The snapshot date survives as the page's data-freshness signal. -->
-      {#if data.snapshotDate}
-        <p class="mt-5 max-w-2xl border-t pt-3 font-mono text-xs sm:mt-6" style="border-color: var(--color-paper-200); color: var(--color-ink-500);">
-          {m.home_as_of({ date: dateFmt.format(new Date(data.snapshotDate)) })}
-        </p>
-      {/if}
+        {#if userStateCallout}
+          <p class="mt-3 max-w-2xl border-l-4 border-[#BE6079] bg-rose-50/40 px-3 py-2 text-sm" style="color: var(--color-ink-700);">
+            <Gloss text={userStateCallout} html={true} />
+          </p>
+        {/if}
+
+      </div>
+    </div>
+  </section>
+
+  <!-- ── National trend charts (experimental, #162) ─────────────────────────
+       First after the hero (#349): the growth is the story, then where it's
+       happening, then the map, then what the three models mean. The summary
+       figures are the totals the chart arrives at, so they sit with it: a
+       row above the chart on phones (where the hero's used to be), a column
+       beside it on wide screens. -->
+  <section data-home-section="chart" on:change={onChartChange} class="border-b px-4 py-5 sm:px-6 sm:py-8" style="border-color: var(--color-paper-200); background: var(--color-paper-50);">
+    <div class="mx-auto grid max-w-6xl gap-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:gap-10">
+      <div class="border-b pb-5 lg:col-start-2 lg:row-start-1 lg:border-b-0 lg:border-l lg:pb-0 lg:pl-10 lg:pt-1" style="border-color: var(--color-paper-200);">
+        <dl class="grid grid-cols-3 items-end gap-x-4 lg:grid-cols-1 lg:gap-y-5">
+          <div>
+            <dt class="stat-label text-ink-700">{m.browse_stat_states()}</dt>
+            <dd class="mt-1 flex items-baseline gap-1 font-mono text-xl font-bold sm:text-2xl tabular-nums" style="color: var(--color-ink-900);">
+              {intFmt.format(statesWithAgencies)}
+            </dd>
+          </div>
+          <div>
+            <dt class="stat-label text-ink-700">{m.browse_stat_agencies()}</dt>
+            <dd class="mt-1 flex items-baseline gap-1 font-mono text-xl font-bold sm:text-2xl tabular-nums" style="color: var(--color-ink-900);">
+              {intFmt.format(totalAgencies)}
+            </dd>
+          </div>
+          {#if nationalPopulationServed}
+            <div>
+              <dt class="stat-label text-ink-700">{m.browse_stat_population()}</dt>
+              <dd class="mt-1 flex items-baseline gap-1 font-mono text-xl font-bold sm:text-2xl tabular-nums" style="color: var(--color-ink-900);">
+                {popFmt.format(nationalPopulationServed)}
+                {#if nationalLocalPopulation}<span class="text-sm font-semibold" style="color: var(--color-ink-700);">/{popFmtOverlay.format(nationalLocalPopulation)}</span>{/if}
+              </dd>
+            </div>
+          {/if}
+        </dl>
+      </div>
+      <div class="min-w-0 lg:col-start-1 lg:row-start-1">
+        <TrendCharts embedded stateCounts={data.stateCounts} trendMonths={data.trendMonths} trend={data.trend} />
+      </div>
     </div>
   </section>
 
   <!-- ── Top states by new agencies, last 30 days ────────────────────────────
-       A rolling recent-activity
-       leaderboard rather than the all-time count (that lives on /states). -->
-  <section class="border-b px-4 py-6 sm:px-6 sm:py-8" style="border-color: var(--color-paper-200); background: var(--color-paper-50);">
+       A rolling recent-activity leaderboard rather than the all-time count
+       (that lives on /states). -->
+  <section data-home-section="leaderboard" class="border-b px-4 py-5 sm:px-6 sm:py-6" style="border-color: var(--color-paper-200); background: var(--color-paper-50);">
     <div class="mx-auto max-w-6xl">
-      <div class="flex flex-wrap items-end justify-between gap-4">
-        <h2 class="font-serif text-[length:var(--text-h2)] font-bold" style="color: var(--color-ink-900);">{m.browse_top_states_heading()}</h2>
-        <div class="flex flex-col items-end gap-1 text-sm font-semibold">
-          <a
-            href={localizeHref("/states")}
-            class="no-underline hover:underline"
-            style="color: var(--color-ink-900);"
-          >{m.home_recent_browse_all()} →</a>
-          <a
-            href={localizeHref("/timeline")}
-            class="no-underline hover:underline"
-            style="color: var(--color-ink-700);"
-          >{m.home_recent_see_timeline()} →</a>
-        </div>
+    <div class="flex flex-col gap-1">
+      <h2 class="font-serif text-[length:var(--text-h2)] font-bold leading-tight" style="color: var(--color-ink-900);">{m.browse_top_states_heading()}</h2>
+      <div class="flex flex-wrap gap-x-5 gap-y-1 text-sm font-semibold">
+        <a
+          href={localizeHref("/states")}
+          class="no-underline hover:underline"
+          style="color: var(--color-ink-900);"
+        >{m.home_recent_browse_all()} →</a>
+        <a
+          href={localizeHref("/timeline")}
+          class="no-underline hover:underline"
+          style="color: var(--color-ink-700);"
+        >{m.home_recent_see_timeline()} →</a>
       </div>
-
-      {#if topStatesByAgencyCount.length === 0}
-        <p class="mt-6 rounded-lg border px-4 py-6 text-center text-sm" style="border-color: var(--color-paper-200); color: var(--color-ink-500);">
-          {m.leaderboard_no_recent_agencies()}
-        </p>
-      {:else}
-      <ol class="mt-6 divide-y overflow-hidden rounded-lg border" style="border-color: var(--color-paper-200);">
-        {#each topStatesByAgencyCount as row, i (row.abbr)}
-          {@const expanded = expandedTopState === row.abbr}
-          <li style="border-color: var(--color-paper-100); background: var(--color-paper-50);">
-            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 sm:px-5">
-              <span class="w-6 shrink-0 font-mono text-xs tabular-nums" style="color: var(--color-ink-500);">{i + 1}</span>
-              <button
-                type="button"
-                on:click={() => (expandedTopState = expanded ? null : row.abbr)}
-                aria-expanded={expanded}
-                aria-label={m.home_top_states_breakdown_toggle({ state: STATE_NAMES[row.abbr] ?? row.abbr })}
-                class="shrink-0 rounded-full bg-transparent p-2.5 transition-colors hover:bg-paper-100"
-              >
-                <svg
-                  viewBox="0 0 20 20"
-                  fill="currentColor"
-                  class="h-3 w-3 transition-transform"
-                  style="color: var(--color-ink-500); transform: rotate({expanded ? 90 : 0}deg);"
-                  aria-hidden="true"
-                ><path d="M6 4l8 6-8 6V4z" /></svg>
-              </button>
-              <a
-                href={localizeHref(`/state/${row.abbr.toLowerCase()}`)}
-                class="min-w-0 flex-1 truncate text-sm font-semibold no-underline hover:underline"
-                style="color: var(--color-ink-900);"
-              >{STATE_NAMES[row.abbr] ?? row.abbr}</a>
-              <a
-                href={localizeHref(`/state/${row.abbr.toLowerCase()}`)}
-                class="shrink-0 font-mono text-xs tabular-nums no-underline hover:underline"
-                style="color: var(--color-ink-500);"
-              >{intFmt.format(row.agencyCount)} {row.agencyCount === 1 ? m.leaderboard_unit_new_agency_one() : m.leaderboard_unit_new_agency_other()}</a>
-            </div>
-            {#if expanded}
-              <div class="flex flex-wrap gap-x-5 gap-y-1.5 border-t px-4 py-3 pl-[2.6rem] sm:px-5" style="border-color: var(--color-paper-100);">
-                {#each MODEL_ORDER as model}
-                  {#if row.modelCounts[model]}
-                    <span class="flex items-center gap-1.5 font-mono text-xs tabular-nums" style="color: var(--color-ink-700);">
-                      <span class="inline-block h-2 w-2 rounded-full" style="background: {MODEL_COLORS[model]};" aria-hidden="true"></span>
-                      {MODEL_SHORT[model]} {row.modelCounts[model]}
-                    </span>
-                  {/if}
-                {/each}
-              </div>
-            {/if}
-          </li>
-        {/each}
-      </ol>
-      {/if}
     </div>
-  </section>
 
-  <!-- ── Summary strip ────────────────────────────────────────────────────────
-       Moved here from /explore, replacing "most active this month" per
-       feedback ("i think its needless"). -->
-  <section class="border-b px-4 py-4 sm:px-6 sm:py-5" style="border-color: var(--color-paper-200); background: var(--color-paper-100);">
-    <dl class="mx-auto grid max-w-6xl grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-3">
-      <div>
-        <dt class="stat-label">{m.browse_stat_states()}</dt>
-        <dd class="mt-1 flex items-baseline gap-1 font-mono text-2xl font-bold tabular-nums" style="color: var(--color-ink-900);">
-          {intFmt.format(statesWithAgencies)}
-        </dd>
-      </div>
-      <div>
-        <dt class="stat-label">{m.browse_stat_agencies()}</dt>
-        <dd class="mt-1 flex items-baseline gap-1 font-mono text-2xl font-bold tabular-nums" style="color: var(--color-ink-900);">
-          {intFmt.format(totalAgencies)}
-        </dd>
-      </div>
-      {#if nationalPopulationServed}
-        <div>
-          <dt class="stat-label">{m.browse_stat_population()}</dt>
-          <dd class="mt-1 flex items-baseline gap-1 font-mono text-2xl font-bold tabular-nums" style="color: var(--color-ink-900);">
-            {popFmt.format(nationalPopulationServed)}
-            {#if nationalLocalPopulation}<span class="text-sm font-semibold" style="color: var(--color-ink-500);">/{popFmtOverlay.format(nationalLocalPopulation)}</span>{/if}
-          </dd>
-        </div>
-      {/if}
-    </dl>
-  </section>
-
-  <!-- ── What each model authorizes ───────────────────────────────────────── -->
-  <section class="border-b px-4 py-6 sm:px-6 sm:py-8" style="border-color: var(--color-paper-200); background: var(--color-paper-50);">
-    <div class="mx-auto max-w-6xl">
-      <h2 class="font-serif text-[length:var(--text-h2)] font-bold" style="color: var(--color-ink-900);">
-        {m.home_models_heading()}
-      </h2>
-      <div class="mt-8 grid items-stretch gap-5 sm:grid-cols-3">
-        {#each ALL_MODELS as model}
-          {@const desc = modelDesc(model)}
-          <a
-            href={localizeHref(`/model/${MODEL_SLUG[model]}`)}
-            class="group flex flex-col overflow-hidden border no-underline shadow-sm transition hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
-            style="border-color: {MODEL_COLORS[model]};"
-          >
-            <div class="px-[1.1rem] py-[0.85rem]" style="background: {MODEL_COLORS[model]};">
-              <h3
-                class="font-serif text-base font-bold tracking-[0.01em]"
-                style="color: {MODEL_TEXT_COLORS[model] ?? '#ffffff'};"
-              >{model.replace(/ Model$/, '')}</h3>
+    {#if topStatesByAgencyCount.length === 0}
+      <p class="mt-6 rounded-lg border px-4 py-6 text-center text-sm" style="border-color: var(--color-paper-200); color: var(--color-ink-700);">
+        {m.leaderboard_no_recent_agencies()}
+      </p>
+    {:else}
+    <div class="mt-3 overflow-hidden rounded-lg border" style="border-color: var(--color-paper-200);">
+    <ol id="top-states-list" class="divide-y">
+      {#each visibleTopStates as row, i (row.abbr)}
+        {@const expanded = expandedTopState === row.abbr}
+        {@const stateName = STATE_NAMES[row.abbr] ?? row.abbr}
+        <!-- Only the rows past the top five slide (in on "show all", out on "show fewer"). -->
+        <li
+          style="border-color: var(--color-paper-100); background: var(--color-paper-50);"
+          transition:slide={{ duration: i < TOP_STATES_SHOWN || $prefersReducedMotion ? 0 : 220, easing: cubicOut }}
+        >
+          <div class="flex items-center gap-x-3 px-4 py-1 sm:px-5">
+            <span class="w-6 shrink-0 font-mono text-xs tabular-nums" style="color: var(--color-ink-700);">{i + 1}</span>
+            <!-- The name is the toggle; the count stays a link, so the state
+                 page is one tap away whether the row is open or closed. -->
+            <button
+              type="button"
+              on:click={() => toggleTopState(row.abbr)}
+              aria-expanded={expanded}
+              aria-controls={`recent-${row.abbr}`}
+              aria-label={m.home_top_states_breakdown_toggle({ state: stateName })}
+              class="-my-1 flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded bg-transparent py-1 text-left transition-colors hover:bg-paper-100"
+            >
+              <svg
+                viewBox="0 0 20 20"
+                fill="currentColor"
+                class="h-3 w-3 shrink-0 transition-transform"
+                style="color: var(--color-ink-700); transform: rotate({expanded ? 90 : 0}deg);"
+                aria-hidden="true"
+              ><path d="M6 4l8 6-8 6V4z" /></svg>
+              <span class="min-w-0 flex-1 truncate text-sm font-semibold" style="color: var(--color-ink-900);">{stateName}</span>
+            </button>
+            <a
+              href={localizeHref(`/state/${row.abbr.toLowerCase()}`)}
+              class="-my-1 flex min-h-11 shrink-0 items-center font-mono text-xs tabular-nums no-underline hover:underline"
+              style="color: var(--color-ink-700);"
+            >{intFmt.format(row.agencyCount)} {row.agencyCount === 1 ? m.leaderboard_unit_new_agency_one() : m.leaderboard_unit_new_agency_other()}</a>
+          </div>
+          {#if expanded}
+            <div
+              id={`recent-${row.abbr}`}
+              class="border-t"
+              style="border-color: var(--color-paper-100);"
+              transition:slide={{ duration: $prefersReducedMotion ? 0 : 220, easing: cubicOut }}
+            >
+              <!-- The agencies that signed, as a plain table: newest first, then largest. -->
+              <table class="w-full table-fixed text-sm" aria-label={m.home_recent_list_label({ state: stateName })}>
+                <colgroup>
+                  <col />
+                  <col class="w-14 sm:w-24" />
+                  <col class="w-12 sm:w-24" />
+                  <col class="w-20 sm:w-32" />
+                </colgroup>
+                <thead>
+                  <tr class="border-b text-left text-xs font-bold uppercase tracking-wider" style="border-color: var(--color-paper-200); color: var(--color-ink-700);">
+                    <th class="py-2 pl-4 pr-2 font-bold sm:pl-5">{m.home_recent_th_agency()}</th>
+                    <th class="px-2 py-2 font-bold">{m.home_recent_th_date()}</th>
+                    <th class="px-2 py-2 text-right font-bold">{m.home_recent_th_officers()}</th>
+                    <th class="py-2 pl-2 pr-4 font-bold sm:pr-5">{m.home_recent_th_type()}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each row.recent as agency (agency.slug)}
+                    <tr class="border-b last:border-b-0 hover:bg-paper-100" style="border-color: var(--color-paper-100); color: var(--color-ink-700);">
+                      <td class="py-2 pl-4 pr-2 sm:pl-5">
+                        <a
+                          href={localizeHref(`/agency/${agency.slug}`)}
+                          on:click={() => track("home_leaderboard_agency_click", { state: row.abbr, slug: agency.slug })}
+                          class="font-normal no-underline hover:underline"
+                          style="color: var(--color-ink-900);"
+                        >{agency.name}</a>
+                      </td>
+                      <td class="whitespace-nowrap px-2 py-2 tabular-nums"><time datetime={agency.signedDate}>{shortDateFmt.format(new Date(agency.signedDate))}</time></td>
+                      <td class="px-2 py-2 text-right tabular-nums">{agency.officers === null ? "—" : intFmt.format(agency.officers)}</td>
+                      <td class="py-2 pl-2 pr-4 sm:pr-5">
+                        <span class="flex flex-wrap gap-1">
+                          {#each MODEL_ORDER as model}
+                            {#if agency.models.includes(model)}
+                              <span class="inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-semibold" style={modelChipStyle(model)} title={MODEL_SHORT[model] ?? model}>{MODEL_MINI[model]}</span>
+                            {/if}
+                          {/each}
+                        </span>
+                      </td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+              <a
+                href={localizeHref(`/state/${row.abbr.toLowerCase()}`)}
+                class="flex min-h-11 items-center justify-end border-t px-4 text-xs font-semibold uppercase tracking-wider no-underline hover:underline sm:px-5"
+                style="border-color: var(--color-paper-200); background: var(--color-paper-100); color: var(--color-ink-700);"
+              >{m.home_recent_state_page({ state: stateName })} →</a>
             </div>
-            <div class="flex flex-1 flex-col gap-3 px-[1.1rem] py-4" style="background: {MODEL_COLORS[model]}28;">
-              <p class="text-sm leading-relaxed" style="color: var(--color-ink-700);">{@html desc.short}</p>
-              <div class="mt-auto flex items-end justify-between gap-2">
-                <span
-                  class="text-sm font-semibold group-hover:underline"
-                  style="color: {MODEL_DARK_COLORS[model] ?? '#334155'};"
-                >{m.glossary_learn_more()} →</span>
-                {#if data.modelCounts[model]}
-                  <p
-                    class="text-right font-mono text-xs"
-                    style="color: var(--color-ink-500);"
-                    title={data.snapshotDate ? m.home_as_of({ date: dateFmt.format(new Date(data.snapshotDate)) }) : undefined}
-                  >{data.modelCounts[model] === 1 ? m.trend_count_agencies_one({ count: intFmt.format(data.modelCounts[model]) }) : m.trend_count_agencies_other({ count: intFmt.format(data.modelCounts[model]) })}</p>
-                {/if}
-              </div>
-            </div>
-          </a>
-        {/each}
-      </div>
+          {/if}
+        </li>
+      {/each}
+    </ol>
+    {#if topStatesByAgencyCount.length > TOP_STATES_SHOWN}
+      <button
+        type="button"
+        on:click={toggleAllTopStates}
+        aria-expanded={showAllTopStates}
+        aria-controls="top-states-list"
+        class="flex min-h-11 w-full items-center justify-center gap-2 border-t px-4 text-xs font-semibold uppercase tracking-wider transition-colors hover:bg-paper-200 sm:px-5"
+        style="border-color: var(--color-paper-200); background: var(--color-paper-100); color: var(--color-ink-700);"
+      >
+        {showAllTopStates ? m.home_recent_show_fewer() : m.home_recent_show_all({ count: intFmt.format(topStatesByAgencyCount.length) })}
+        <svg
+          viewBox="0 0 20 20"
+          fill="currentColor"
+          class="h-3 w-3 shrink-0 transition-transform"
+          style="transform: rotate({showAllTopStates ? -90 : 90}deg);"
+          aria-hidden="true"
+        ><path d="M6 4l8 6-8 6V4z" /></svg>
+      </button>
+    {/if}
+    </div>
+    {/if}
     </div>
   </section>
 
   <!-- ── Map ──────────────────────────────────────────────────────────────── -->
-  <section class="border-b pt-5 sm:pt-6" style="border-color: var(--color-paper-200); background: var(--color-paper-100);">
-    <div class="mx-auto max-w-6xl px-4 sm:px-6">
+  <section data-home-section="map" class="border-b pt-5 sm:pt-6" style="border-color: var(--color-paper-200); background: var(--color-paper-100);">
+    <div class="px-4 sm:px-6"><div class="mx-auto max-w-6xl">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
         <div>
-          <h2 class="font-serif text-[length:var(--text-h2)] font-bold" style="color: var(--color-ink-900);">
+          <h2 class="font-serif text-[length:var(--text-h2)] font-bold leading-tight" style="color: var(--color-ink-900);">
             {m.home_map_heading()}
           </h2>
-          <p class="mt-1 text-xs sm:text-sm" style="color: var(--color-ink-500);">
+          <p class="mt-1 text-xs sm:text-sm" style="color: var(--color-ink-700);">
             {m.home_map_subhead()}
           </p>
-          <p class="mt-1 text-xs sm:text-sm" style="color: var(--color-ink-500);">
+          <p class="mt-1 text-xs sm:text-sm" style="color: var(--color-ink-700);">
             {m.home_map_size_note()}
-          </p>
-          <p class="mt-1 text-xs sm:text-sm" style="color: var(--color-ink-500);">
-            {m.home_map_coverage_note()}
           </p>
         </div>
         <!-- Legend -->
@@ -462,7 +560,7 @@
             {#each MODEL_ORDER as full}
               <span class="flex items-center gap-1.5 text-xs sm:text-sm" style="color: var(--color-ink-700);">
                 <span
-                  class="inline-block h-2.5 w-2.5 rounded-full border border-white shadow-sm sm:h-3 sm:w-3"
+                  class="inline-block h-2.5 w-2.5 rounded-[2px] sm:h-3 sm:w-3"
                   style="background: {MODEL_COLORS[full]};"
                 ></span>
                 <ModelLink model={full} />
@@ -490,7 +588,7 @@
         </div>
       </div>
 
-    </div>
+    </div></div>
 
     <!-- Map: full-bleed so the country breaks the column and reads at scale -->
     <div class="relative mt-4 h-[360px] overflow-hidden border-y shadow-sm sm:h-[560px] lg:h-[680px]" style="border-color: var(--color-paper-200);">
@@ -508,6 +606,7 @@
             terminatedAgencies={mapPoints.terminated}
             {selectedStates}
             {cursorIdx}
+            onAgencyOpen={(slug) => track("home_map_agency_click", { slug })}
           />
         {/if}
         <div
@@ -538,9 +637,9 @@
     </div>
     {#if data.agencyCount > 0 && Number.isFinite(maxIdx)}
       <div style="background: var(--color-paper-50);">
-        <div class="mx-auto max-w-6xl">
+        <div class="mx-auto max-w-6xl" on:input={onScrub}>
           <MapTimelineScrubber bind:this={scrubberRef} {minIdx} {maxIdx} labelMaxIdx={todayIdx} bind:cursorIdx bind:playing={timelinePlaying} {countAtCursor} />
-          <div class="px-4 pb-4 text-[11px] italic leading-snug sm:px-6 sm:text-xs" style="color: var(--color-ink-500);">
+          <div class="px-4 pb-4 text-[11px] italic leading-snug sm:px-6 sm:text-xs" style="color: var(--color-ink-700);">
             <p>{m.home_map_boundaries_note()}</p>
             <p class="mt-1">
               <a
@@ -548,7 +647,7 @@
                 target="_blank"
                 rel="noreferrer"
                 class="underline"
-                style="color: var(--color-ink-500);"
+                style="color: var(--color-ink-700);"
               >{m.home_map_download()} ↗</a>
             </p>
           </div>
@@ -565,8 +664,48 @@
     </div>
   </section>
 
-  <!-- ── National trend charts (experimental, #162) ───────────────────────── -->
-  <TrendCharts stateCounts={data.stateCounts} trendMonths={data.trendMonths} trend={data.trend} />
+  <!-- ── What each model authorizes ───────────────────────────────────────── -->
+  <section data-home-section="definitions" class="border-b px-4 py-5 sm:px-6 sm:py-6" style="border-color: var(--color-paper-200); background: var(--color-paper-50);">
+    <div class="mx-auto max-w-6xl">
+      <h2 class="font-serif text-[length:var(--text-h2)] font-bold leading-tight" style="color: var(--color-ink-900);">
+        {m.home_models_heading()}
+      </h2>
+      <div class="mt-4 grid items-stretch gap-4 sm:grid-cols-3">
+        {#each ALL_MODELS as model}
+          {@const desc = modelDesc(model)}
+          <a
+            href={localizeHref(`/model/${MODEL_SLUG[model]}`)}
+            on:click={() => track("home_definition_click", { model: MODEL_SLUG[model] })}
+            class="group flex flex-col overflow-hidden border font-normal no-underline shadow-sm transition hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
+            style="border-color: {MODEL_COLORS[model]};"
+          >
+            <div class="px-[1.1rem] py-[0.85rem]" style="background: {MODEL_COLORS[model]};">
+              <h3
+                class="font-serif text-base font-bold tracking-[0.01em]"
+                style="color: {MODEL_TEXT_COLORS[model] ?? '#ffffff'};"
+              >{MODEL_SHORT[model] ?? model}</h3>
+            </div>
+            <div class="flex flex-1 flex-col gap-3 px-[1.1rem] py-4" style="background: {MODEL_COLORS[model]}28;">
+              <p class="text-sm leading-normal" style="color: var(--color-ink-700);">{@html desc.short}</p>
+              <div class="mt-auto flex items-end justify-between gap-2">
+                <span
+                  class="text-sm font-semibold group-hover:underline"
+                  style="color: {MODEL_DARK_COLORS[model] ?? '#334155'};"
+                >{m.glossary_learn_more()} →</span>
+                {#if data.modelCounts[model]}
+                  <p
+                    class="text-right font-mono text-xs"
+                    style="color: var(--color-ink-700);"
+                    title={data.snapshotDate ? m.home_as_of({ date: dateFmt.format(new Date(data.snapshotDate)) }) : undefined}
+                  >{data.modelCounts[model] === 1 ? m.trend_count_agencies_one({ count: intFmt.format(data.modelCounts[model]) }) : m.trend_count_agencies_other({ count: intFmt.format(data.modelCounts[model]) })}</p>
+                {/if}
+              </div>
+            </div>
+          </a>
+        {/each}
+      </div>
+    </div>
+  </section>
 
 
 
@@ -667,7 +806,7 @@
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.14em;
-    color: var(--color-ink-500);
+    color: var(--color-ink-700);
     text-align: center;
     white-space: nowrap;
   }

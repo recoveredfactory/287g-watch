@@ -27,6 +27,8 @@ The pipeline is a full rebuild every run — no incremental updates, no caching,
 
 **Data source note:** The `agreements.csv` at the root of the appelson repo is stale (last updated July 2025). Do not use it. The `sheets/` snapshots are current.
 
+**ICE detainer and arrest counts** (`build-detainer-stats.ts`, `build-arrest-stats.ts`) come from the Deportation Data Project and are state-level; agency-level detainers exist only for jails in a hand-reviewed crosswalk. Read [docs/AGENCY_MATCHING.md](docs/AGENCY_MATCHING.md) before trying to match them to agencies.
+
 ### `packages/web`
 
 A SvelteKit 2 app. On each request, `+page.server.ts` fetches `agency_index.json` from the static asset bundle — the pipeline writes the file into `packages/web/static/data/dist/`, so it ships with the SvelteKit deploy. Refreshing the data means re-running the pipeline and redeploying.
